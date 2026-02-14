@@ -19,21 +19,26 @@ def seed_database():
     # Create tables
     print("Creating tables...")
     
-    # Categories
-    categories = [
-        {'name': 'Action'},
-        {'name': 'RPG'},
-        {'name': 'Strategy'},
-        {'name': 'Racing'},
-        {'name': 'Adventure'},
-        {'name': 'Simulation'},
-        {'name': 'Sports'},
-        {'name': 'Shooter'}
-    ]
-    
-    supabase.table('categories').delete().neq('id', 0).execute()
-    cat_response = supabase.table('categories').insert(categories).execute()
-    print(f"Created {len(cat_response.data)} categories")
+    # Categories - First check if they exist
+    try:
+        existing_cats = supabase.table('categories').select('*').execute()
+        if not existing_cats.data:
+            categories = [
+                {'name': 'Action'},
+                {'name': 'RPG'},
+                {'name': 'Strategy'},
+                {'name': 'Racing'},
+                {'name': 'Adventure'},
+                {'name': 'Simulation'},
+                {'name': 'Sports'},
+                {'name': 'Shooter'}
+            ]
+            cat_response = supabase.table('categories').insert(categories).execute()
+            print(f"Created {len(cat_response.data)} categories")
+        else:
+            print(f"Categories already exist: {len(existing_cats.data)} categories")
+    except Exception as e:
+        print(f"Error with categories: {e}")
     
     # Admin user
     admin_password = hash_password('Admin@123')
