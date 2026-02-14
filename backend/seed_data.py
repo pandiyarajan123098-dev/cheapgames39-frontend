@@ -40,18 +40,23 @@ def seed_database():
     except Exception as e:
         print(f"Error with categories: {e}")
     
-    # Admin user
-    admin_password = hash_password('Admin@123')
-    admin_user = {
-        'email': 'admin@cheapgames39.com',
-        'password': admin_password,
-        'full_name': 'Admin User',
-        'role': 'admin'
-    }
-    
-    supabase.table('users').delete().eq('email', 'admin@cheapgames39.com').execute()
-    user_response = supabase.table('users').insert(admin_user).execute()
-    print(f"Created admin user: admin@cheapgames39.com")
+    # Admin user - Check if exists first
+    try:
+        existing_admin = supabase.table('users').select('*').eq('email', 'admin@cheapgames39.com').execute()
+        if not existing_admin.data:
+            admin_password = hash_password('Admin@123')
+            admin_user = {
+                'email': 'admin@cheapgames39.com',
+                'password': admin_password,
+                'full_name': 'Admin User',
+                'role': 'admin'
+            }
+            user_response = supabase.table('users').insert(admin_user).execute()
+            print(f"Created admin user: admin@cheapgames39.com")
+        else:
+            print("Admin user already exists")
+    except Exception as e:
+        print(f"Error with admin user: {e}")
     
     # Games
     games = [
