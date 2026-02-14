@@ -1,0 +1,205 @@
+{
+  "project_name": "CheapGames39 Store",
+  "design_philosophy": {
+    "identity": "The Anti-AI Designer (E1)",
+    "core_principles": [
+      "Fusion over Imitation: Mix Esports aggression with Premium Minimalism.",
+      "Emotion First: Evoke the thrill of the win and the urgency of the deal.",
+      "Content is King: Game covers are the heroes. UI recedes to let art shine.",
+      "Negative Space: Use deep black voids to make neon accents pop.",
+      "Contrast: High-contrast typography and borders. No muddy grays."
+    ],
+    "anti_patterns": [
+      "No generic 'Bootstrap' grids.",
+      "No purple/teal gradients (unless game-specific).",
+      "No full-screen static gradients.",
+      "No 'Inter' for headings."
+    ]
+  },
+  "typography": {
+    "font_family": {
+      "heading": "Rajdhani, sans-serif",
+      "body": "Outfit, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "scale": {
+      "h1": "text-6xl md:text-8xl font-bold tracking-tighter uppercase",
+      "h2": "text-4xl md:text-6xl font-bold tracking-tight uppercase",
+      "h3": "text-2xl md:text-3xl font-semibold tracking-wide",
+      "body": "text-base md:text-lg leading-relaxed text-gray-400",
+      "label": "text-xs md:text-sm font-medium tracking-[0.2em] uppercase text-red-500"
+    },
+    "installation": {
+      "google_fonts_link": "https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap"
+    }
+  },
+  "colors": {
+    "palette": {
+      "background": {
+        "default": "#0f0f0f",
+        "paper": "#141414",
+        "subtle": "#1a1a1a"
+      },
+      "primary": {
+        "main": "#B50000",
+        "hover": "#FF0000",
+        "glow": "0 0 20px rgba(181, 0, 0, 0.6)"
+      },
+      "text": {
+        "primary": "#FFFFFF",
+        "secondary": "#A1A1AA",
+        "muted": "#52525B"
+      },
+      "border": {
+        "default": "#27272A",
+        "active": "#B50000"
+      },
+      "status": {
+        "success": "#10B981",
+        "error": "#EF4444",
+        "warning": "#F59E0B"
+      }
+    },
+    "gradients": {
+      "hero": "linear-gradient(to bottom, transparent 0%, #0f0f0f 100%)",
+      "glow_red": "radial-gradient(circle at center, rgba(181,0,0,0.15) 0%, transparent 70%)"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-[#B50000] hover:bg-[#FF0000] text-white rounded-full px-8 py-3 font-bold tracking-wide transition-all duration-300 hover:shadow-[0_0_20px_rgba(255,0,0,0.5)] hover:scale-105 active:scale-95",
+      "secondary": "bg-transparent border border-white/20 hover:border-[#FF0000] text-white rounded-full px-8 py-3 font-medium transition-all duration-300 hover:bg-[#FF0000]/10",
+      "ghost": "text-gray-400 hover:text-white transition-colors duration-200"
+    },
+    "cards": {
+      "game_card": "group relative bg-[#1a1a1a] rounded-xl overflow-hidden border border-white/5 hover:border-[#FF0000]/50 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl",
+      "feature_card": "bg-black/40 backdrop-blur-md border border-white/10 p-8 rounded-2xl hover:bg-black/60 transition-all"
+    },
+    "inputs": {
+      "default": "bg-[#141414] border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-gray-600 focus:border-[#B50000] focus:ring-1 focus:ring-[#B50000] outline-none transition-all"
+    },
+    "navigation": {
+      "container": "fixed top-0 left-0 right-0 z-50 bg-[#0f0f0f]/80 backdrop-blur-xl border-b border-white/5 h-20 flex items-center justify-between px-6 md:px-12",
+      "link": "text-sm font-medium text-gray-400 hover:text-white hover:text-shadow-glow transition-all uppercase tracking-widest"
+    }
+  },
+  "layout_strategies": {
+    "bento_grid_mode_a": {
+      "description": "For Game Listings/Showcase",
+      "classes": "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6",
+      "spans": {
+        "hero": "col-span-1 md:col-span-2 lg:col-span-2 row-span-2",
+        "tall": "col-span-1 row-span-2",
+        "standard": "col-span-1 row-span-1"
+      }
+    },
+    "dashboard_grid_mode_b": {
+      "description": "For User/Admin Dashboard",
+      "classes": "grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4",
+      "widgets": "bg-[#141414] border border-white/5 rounded-xl p-6"
+    }
+  },
+  "motion": {
+    "libraries": [
+      "framer-motion",
+      "react-fast-marquee"
+    ],
+    "animations": {
+      "fade_in": {
+        "initial": { "opacity": 0, "y": 20 },
+        "animate": { "opacity": 1, "y": 0 },
+        "transition": { "duration": 0.5, "ease": "easeOut" }
+      },
+      "stagger_children": {
+        "animate": "show",
+        "initial": "hidden",
+        "variants": {
+          "hidden": { "opacity": 0 },
+          "show": {
+            "opacity": 1,
+            "transition": { "staggerChildren": 0.1 }
+          }
+        }
+      },
+      "hover_glow": {
+        "whileHover": { "boxShadow": "0 0 20px rgba(181, 0, 0, 0.4)", "scale": 1.02 }
+      }
+    }
+  },
+  "image_assets": {
+    "hero_backgrounds": [
+      {
+        "url": "https://images.unsplash.com/photo-1636036704268-017faa3b6557?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDJ8MHwxfHNlYXJjaHwyfHxjeWJlcnB1bmslMjBlc3BvcnRzJTIwYXJlbmElMjBnYW1pbmclMjB0b3VybmFtZW50JTIwc3RhZ2UlMjBkYXJrJTIwcmVkJTIwbGlnaHRpbmd8ZW58MHx8fHwxNzcxMDY1MTMzfDA&ixlib=rb-4.1.0&q=85",
+        "category": "hero",
+        "description": "Dark room gaming setup with neon accents"
+      },
+      {
+         "url": "https://images.unsplash.com/photo-1559407849-33aac5df04c3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDJ8MHwxfHNlYXJjaHw0fHxjeWJlcnB1bmslMjBlc3BvcnRzJTIwYXJlbmElMjBnYW1pbmclMjB0b3VybmFtZW50JTIwc3RhZ2UlMjBkYXJrJTIwcmVkJTIwbGlnaHRpbmd8ZW58MHx8fHwxNzcxMDY1MTMzfDA&ixlib=rb-4.1.0&q=85",
+         "category": "texture",
+         "description": "Red string lights for abstract background texture"
+      }
+    ],
+    "game_covers": [
+      {
+        "url": "https://images.unsplash.com/photo-1727047022121-8ab1768f2e38?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTN8MHwxfHNlYXJjaHwxfHxmYW50YXN5JTIwcnBnJTIwd2FycmlvciUyMG1hZ2ljJTIwZ2xvd2luZyUyMHN3b3JkJTIwZ2FtZSUyMGNvdmVyJTIwYXJ0fGVufDB8fHx8MTc3MTA2NTEzNXww&ixlib=rb-4.1.0&q=85",
+        "category": "rpg",
+        "description": "Dragon sword fantasy cover"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1626966371825-89713ebd6a32?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1OTV8MHwxfHNlYXJjaHwxfHxuZW9uJTIwcmFjaW5nJTIwY2FyJTIwbmlnaHQlMjBjaXR5JTIwc3BlZWQlMjBkcmlmdCUyMGdhbWUlMjBhcnR8ZW58MHx8fHwxNzcxMDY1MTM2fDA&ixlib=rb-4.1.0&q=85",
+        "category": "racing",
+        "description": "Neon racing car night scene"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1752958895370-c69ac9b63573?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1Nzh8MHwxfHNlYXJjaHwxfHxmdXR1cmlzdGljJTIwc2NpLWZpJTIwc29sZGllciUyMGFjdGlvbiUyMGdhbWUlMjBjaGFyYWN0ZXIlMjBkaWdpdGFsJTIwYXJ0fGVufDB8fHx8MTc3MTA2NTEzNHww&ixlib=rb-4.1.0&q=85",
+        "category": "action",
+        "description": "Futuristic robot/soldier"
+      }
+    ],
+    "users": [
+       {
+         "url": "https://images.unsplash.com/photo-1588590560438-5e27fe3f6b71?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODh8MHwxfHNlYXJjaHwzfHxnYW1lciUyMGhlYWRzZXQlMjBwb3J0cmFpdHxlbnwwfHx8fDE3NzEwNjUxNDV8MA&ixlib=rb-4.1.0&q=85",
+         "category": "testimonial",
+         "description": "Male gamer with headset"
+       },
+       {
+         "url": "https://images.unsplash.com/photo-1628501899963-43bb8e2423e1?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODh8MHwxfHNlYXJjaHwyfHxnYW1lciUyMGhlYWRzZXQlMjBwb3J0cmFpdHxlbnwwfHx8fDE3NzEwNjUxNDV8MA&ixlib=rb-4.1.0&q=85",
+         "category": "testimonial",
+         "description": "Female gamer with headset"
+       }
+    ]
+  },
+  "instructions_to_main_agent": [
+    "1. INSTALLATION: Start by installing `lucide-react`, `framer-motion`, `react-fast-marquee`, and `clsx` `tailwind-merge`.",
+    "2. THEME: Apply the dark theme globally. Force body background to #0f0f0f. Do not use white backgrounds anywhere.",
+    "3. HEADER: Create a sticky header with glassmorphism. Use the Logo text 'CHEAPGAMES39' in 'Rajdhani' font, bold, text-3xl.",
+    "4. HERO: Use the Gaming Setup image as a background with a heavy gradient overlay (black to transparent) to make text readable.",
+    "5. GAMES GRID: Implement the 'Tetris' grid layout. Use different span sizes for featured games.",
+    "6. DETAILS PAGE: Make the 'Add to Cart' button massive and glowing neon red. Use the game cover as a blurred background.",
+    "7. CART/CHECKOUT: Keep it clean but dark. Use the 'Deep Red' for primary actions. Avoid clutter.",
+    "8. ADMIN: Use a dense grid. High contrast for data. No playful fonts here, stick to 'Outfit' or 'JetBrains Mono' for data.",
+    "9. DATA-TESTID: Add `data-testid` to ALL interactive elements (buttons, links, inputs). Format: `kebab-case` (e.g., `add-to-cart-button`).",
+    "10. IMAGES: Use the provided Unsplash URLs. Do not leave empty src attributes."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "You tend to converge toward generic, 'on distribution' outputs. In frontend design, this creates what users call the 'AI slop' aesthetic. Avoid this: make creative, distinctive frontends that surprise and delight.",
+    "Dark colors look good when used independently without gradients. DO NOT use dark colors as gradients",
+    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy",
+    "Use glass-morphism effects with backdrop filters (12-24px blur)",
+    "You MUST NOT apply universal transition. Eg: transition: all. This results in breaking transforms. Always add transitions for specific interactive elements like button, input excluding transforms",
+    "You MUST NOT center align the app container, ie do not add .App { text-align: center; } in the css file. This disrupts the human natural reading flow of text",
+    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style",
+    "NEVER: use AI assistant Emoji characters like 🤖🧠 etc for icons.",
+    "Every interaction needs micro-animations - hover states, transitions, parallax effects, and entrance animations. Static = dead.",
+    "Use 2-3x more spacing than feels comfortable. Cramped designs look cheap.",
+    "Subtle grain textures, noise overlays, custom cursors, selection states, and loading animations: separates good from extraordinary.",
+    "Main agent relies on these image URLs. Missing categories (especially sponsor logos) = main agent will use placeholder text which is FORBIDDEN",
+    "Prioritize using pre-existing components from src/components/ui when applicable",
+    "Create new components that match the style and conventions of existing components when needed",
+    "Examine existing components to understand the project's component patterns before creating new ones",
+    "Components MUST use named exports (export const ComponentName = ...)",
+    "Pages MUST use default exports (export default function PageName() {...})",
+    "Use `sonner` for toasts. Sonner component are located in `/app/frontend/src/components/ui/sonner.tsx`"
+  ]
+}
