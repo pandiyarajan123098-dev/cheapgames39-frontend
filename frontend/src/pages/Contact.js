@@ -1,160 +1,269 @@
-import React, { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Phone, Instagram, Mail, MapPin } from 'lucide-react';
-import { toast } from 'sonner';
+import React, { useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Phone,
+  Instagram,
+  Mail,
+  MapPin,
+  Clock,
+} from "lucide-react";
+import { toast } from "sonner";
+import { FaWhatsapp } from "react-icons/fa";
+
+const API =
+  process.env.REACT_APP_BACKEND_URL ||
+  "https://cheapgames39-backend-1.onrender.com";
 
 const Contact = () => {
-  const [formData, setFormData] = useState({ name: '', email: '', message: '' });
+  const [formData, setFormData] = useState({
+    name: "",
+    email: "",
+    message: "",
+  });
 
-  const handleSubmit = (e) => {
+  const [loading, setLoading] = useState(false);
+
+  const handleChange = (e) => {
+    setFormData({
+      ...formData,
+      [e.target.name]: e.target.value,
+    });
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    toast.success('Message sent! We\'ll get back to you soon.');
-    setFormData({ name: '', email: '', message: '' });
+
+    try {
+      setLoading(true);
+
+      const res = await fetch(`${API}/api/contact`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(formData),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || "Something went wrong");
+      }
+
+      toast.success("Message sent successfully!");
+      setFormData({ name: "", email: "", message: "" });
+    } catch (err) {
+      toast.error("Failed to send message");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#0f0f0f] pt-24 pb-20 px-6">
-      <div className="container mx-auto max-w-5xl">
+    <div className="min-h-screen bg-black text-white pt-28 pb-24 px-6">
+      <div className="max-w-6xl mx-auto">
+
+        {/* Title */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className="text-center mb-16"
         >
-          <h1 className="text-5xl md:text-7xl font-bold tracking-tighter uppercase mb-4" style={{ fontFamily: 'Rajdhani, sans-serif' }} data-testid="contact-page-title">
+          <h1 className="text-4xl md:text-6xl font-bold uppercase mb-4">
             Get In <span className="text-[#B50000]">Touch</span>
           </h1>
-          <p className="text-xl text-gray-400">Have questions? We're here to help!</p>
+
+          <p className="text-lg text-gray-400">
+           Need help? Our support team is always ready to assist you.
+          </p>
         </motion.div>
 
+        {/* Trust Stats */}
+        <div className="grid grid-cols-3 gap-4 mb-14">
+          <div className="bg-[#111] border border-white/10 rounded-2xl p-5 text-center">
+            <h3 className="text-2xl font-bold">500+</h3>
+            <p className="text-gray-400 text-sm">Orders Completed</p>
+          </div>
+
+          <div className="bg-[#111] border border-white/10 rounded-2xl p-5 text-center">
+ <h3 className="text-2xl font-bold flex items-center justify-center gap-1">
+  4.9 <span className="text-[#FFA500]">★</span>
+</h3>
+            <p className="text-gray-400 text-sm">Customer Rating</p>
+          </div>
+
+          <div className="bg-[#111] border border-white/10 rounded-2xl p-5 text-center">
+            <h3 className="text-2xl font-bold">24/7</h3>
+            <p className="text-gray-400 text-sm">Support</p>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
-          {/* Contact Form */}
-          <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.2 }}
-          >
-            <form onSubmit={handleSubmit} className="bg-[#1a1a1a] border border-white/10 rounded-2xl p-8" data-testid="contact-form">
-              <h2 className="text-3xl font-bold mb-6">Send Us a Message</h2>
-              <div className="space-y-6">
-                <div>
-                  <label className="block text-sm text-gray-400 mb-2">Name</label>
-                  <input
-                    type="text"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    required
-                    className="w-full bg-[#141414] border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-gray-600 focus:border-[#B50000] focus:ring-1 focus:ring-[#B50000] outline-none transition-all"
-                    placeholder="Your name"
-                    data-testid="contact-name-input"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-2">Email</label>
-                  <input
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    required
-                    className="w-full bg-[#141414] border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-gray-600 focus:border-[#B50000] focus:ring-1 focus:ring-[#B50000] outline-none transition-all"
-                    placeholder="your@email.com"
-                    data-testid="contact-email-input"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-2">Message</label>
-                  <textarea
-                    value={formData.message}
-                    onChange={(e) => setFormData({ ...formData, message: e.target.value })}
-                    required
-                    rows={6}
-                    className="w-full bg-[#141414] border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-gray-600 focus:border-[#B50000] focus:ring-1 focus:ring-[#B50000] outline-none transition-all"
-                    placeholder="Tell us how we can help..."
-                    data-testid="contact-message-input"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                className="w-full mt-6 bg-[#B50000] hover:bg-[#FF0000] text-white rounded-full py-4 font-bold text-lg tracking-wide transition-all duration-300 hover:shadow-[0_0_30px_rgba(255,0,0,0.6)]"
-                data-testid="contact-submit-button"
-              >
-                Send Message
-              </button>
-            </form>
-          </motion.div>
 
-          {/* Contact Info */}
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.4 }}
-            className="space-y-8"
-          >
-            <div className="bg-[#1a1a1a] border border-white/10 rounded-2xl p-8">
-              <h2 className="text-3xl font-bold mb-8">Contact Information</h2>
-              <div className="space-y-6">
-                <div className="flex items-start gap-4">
-                  <div className="bg-[#B50000] rounded-full p-3">
-                    <Phone className="w-6 h-6 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold mb-1">WhatsApp</h3>
-                    <a href="https://wa.me/919999999999" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-[#B50000] transition-colors" data-testid="contact-whatsapp-link">
-                      +91 99999 99999
-                    </a>
-                  </div>
-                </div>
+          {/* Left Side */}
+          <div className="space-y-8">
 
-                <div className="flex items-start gap-4">
-                  <div className="bg-[#B50000] rounded-full p-3">
-                    <Instagram className="w-6 h-6 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold mb-1">Instagram</h3>
-                    <a href="https://instagram.com/cheapgames39" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-[#B50000] transition-colors" data-testid="contact-instagram-link">
-                      @cheapgames39
-                    </a>
-                  </div>
-                </div>
+            {/* Quick Support */}
+            <div className="bg-[#111] border border-white/10 rounded-3xl p-8">
+              <h2 className="text-2xl font-bold mb-6">Quick Support</h2>
 
-                <div className="flex items-start gap-4">
-                  <div className="bg-[#B50000] rounded-full p-3">
-                    <Mail className="w-6 h-6 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold mb-1">Email</h3>
-                    <a href="mailto:support@cheapgames39.com" className="text-gray-400 hover:text-[#B50000] transition-colors" data-testid="contact-email-link">
-                      support@cheapgames39.com
-                    </a>
-                  </div>
-                </div>
+              <div className="space-y-4">
 
-                <div className="flex items-start gap-4">
-                  <div className="bg-[#B50000] rounded-full p-3">
-                    <MapPin className="w-6 h-6 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold mb-1">Location</h3>
-                    <p className="text-gray-400">New Delhi, India</p>
-                  </div>
-                </div>
+                <a
+                  href="https://wa.me/916379490178"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-3 bg-green-600 hover:bg-green-700 rounded-xl px-5 py-4 font-semibold"
+                >
+                  <FaWhatsapp size={22} />
+                  Chat on WhatsApp
+                </a>
+
+                <a
+                  href="https://instagram.com/cheapgames39.official"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-3 bg-[#B50000] hover:bg-red-700 rounded-xl px-5 py-4 font-semibold"
+                >
+                  <Instagram size={20} />
+                  DM on Instagram
+                </a>
+
               </div>
             </div>
 
-            <div className="bg-[#1a1a1a] border border-white/10 rounded-2xl p-8">
-              <h3 className="text-2xl font-bold mb-4">Business Hours</h3>
-              <div className="space-y-3 text-gray-400">
+            {/* Contact Info */}
+            <div className="bg-[#111] border border-white/10 rounded-3xl p-8">
+              <h2 className="text-2xl font-bold mb-8">
+                Contact Information
+              </h2>
+
+              <div className="space-y-6">
+
+                <div className="flex items-center gap-4">
+                  <Phone className="text-[#B50000]" />
+                  <span>+91 63794 90178</span>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <Mail className="text-[#B50000]" />
+                  <span>cg39support@gmail.com</span>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <MapPin className="text-[#B50000]" />
+                  <span>Serving Gamers Across India</span>
+                </div>
+
+              </div>
+            </div>
+
+            {/* Business Hours */}
+            <div className="bg-[#111] border border-white/10 rounded-3xl p-8">
+              <h2 className="text-2xl font-bold mb-6 flex items-center gap-2">
+  <Clock className="w-5 h-5 text-[#B50000]" />
+  Business Hours
+</h2>
+
+              <div className="space-y-4">
                 <div className="flex justify-between">
                   <span>Monday - Friday</span>
-                  <span className="font-semibold text-white">9:00 AM - 9:00 PM</span>
+                  <span>6 AM - 11 PM</span>
                 </div>
+
                 <div className="flex justify-between">
                   <span>Saturday - Sunday</span>
-                  <span className="font-semibold text-white">10:00 AM - 8:00 PM</span>
+                  <span>5 AM - 12 AM</span>
                 </div>
               </div>
             </div>
-          </motion.div>
+
+          </div>
+
+          {/* Right Side */}
+          <div className="space-y-8">
+
+            {/* Contact Form */}
+            <form
+              onSubmit={handleSubmit}
+              className="bg-[#111] border border-white/10 rounded-3xl p-8"
+            >
+              <h2 className="text-2xl font-bold mb-6">Send Message</h2>
+
+              <div className="space-y-5">
+
+                <input
+                  type="text"
+                  name="name"
+                  required
+                  value={formData.name}
+                  onChange={handleChange}
+                  placeholder="Your Name"
+                  className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3"
+                />
+
+                <input
+                  type="email"
+                  name="email"
+                  required
+                  value={formData.email}
+                  onChange={handleChange}
+                  placeholder="Your Email"
+                  className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3"
+                />
+
+                <textarea
+                  rows={5}
+                  name="message"
+                  required
+                  value={formData.message}
+                  onChange={handleChange}
+                  placeholder="Your Message"
+                  className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3"
+                />
+
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-6 bg-[#B50000] hover:bg-red-700 py-4 rounded-full font-bold"
+              >
+                {loading ? "Sending..." : "Send Message"}
+              </button>
+            </form>
+
+            {/* FAQ */}
+            <div className="bg-[#111] border border-white/10 rounded-3xl p-8">
+              <h2 className="text-2xl font-bold mb-6">FAQ</h2>
+
+              <div className="space-y-5 text-gray-400">
+
+                <div>
+                  <p className="text-white font-semibold">
+                    How fast is delivery?
+                  </p>
+                  <p>Usually within 5–30 minutes.</p>
+                </div>
+
+                <div>
+                  <p className="text-white font-semibold">
+                    Is it safe?
+                  </p>
+                  <p>Yes. Secure checkout and trusted delivery.</p>
+                </div>
+
+                <div>
+                  <p className="text-white font-semibold">
+                    Payment methods?
+                  </p>
+                  <p>UPI, GPay, PhonePe, Paytm.</p>
+                </div>
+
+              </div>
+            </div>
+
+          </div>
         </div>
       </div>
     </div>

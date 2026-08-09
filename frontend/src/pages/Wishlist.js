@@ -1,97 +1,157 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
-import { useAuth } from '../context/AuthContext';
-import { Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
-import { motion } from 'framer-motion';
+import React, { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import { useAuth } from "../context/AuthContext";
+import { Trash2, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { motion } from "framer-motion";
+
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const Wishlist = () => {
-  const { token } = useAuth();
+  const { user, accessToken } = useAuth();
   const navigate = useNavigate();
+
   const [wishlist, setWishlist] = useState([]);
+  const [loading, setLoading] = useState(true);
+const [removingId, setRemovingId] = useState(null);
+  // ================= FETCH WISHLIST =================
+  const fetchWishlist = useCallback(async () => {
+    if (!user || !accessToken) return;
 
-  useEffect(() => {
-    if (token) {
-      fetchWishlist();
-    }
-  }, [token]);
-
-  const fetchWishlist = async () => {
     try {
+      setLoading(true);
+
       const res = await axios.get(`${API}/wishlist`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       });
-      setWishlist(res.data);
-    } catch (error) {
-      console.error('Error fetching wishlist:', error);
-    }
-  };
 
-  const handleRemove = async (gameId) => {
-    try {
-      await axios.delete(`${API}/wishlist/${gameId}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      toast.success('Removed from wishlist');
-      fetchWishlist();
+      setWishlist(res.data || []);
     } catch (error) {
-      toast.error('Failed to remove item');
+      console.error("Wishlist fetch error:", error);
+      toast.error("Failed to load wishlist");
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [user, accessToken]);
+
+  // ================= INITIAL LOAD =================
+  useEffect(() => {
+    if (!user) {
+      navigate("/login");
+      return;
+    }
+
+    fetchWishlist();
+  }, [user, fetchWishlist, navigate]);
+
+  // ================= REMOVE =================
+const handleRemove = async (gameId) => {
+  try {
+    setRemovingId(gameId);
+
+    await axios.delete(`${API}/wishlist/${gameId}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    setWishlist((prev) =>
+      prev.filter((item) => item.games.id !== gameId)
+    );
+
+    toast.success("Removed from wishlist");
+  } catch (error) {
+    console.error(error);
+    toast.error("Failed to remove item");
+  } finally {
+    setRemovingId(null);
+  }
+};
+
+  // ================= LOADING =================
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-black flex items-center justify-center text-white">
+        Loading wishlist...
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[#0f0f0f] pt-24 pb-20 px-6">
-      <div className="container mx-auto">
-        <h1 className="text-5xl md:text-7xl font-bold tracking-tighter uppercase mb-12" style={{ fontFamily: 'Rajdhani, sans-serif' }} data-testid="wishlist-page-title">
+    <div className="min-h-screen bg-[#0f0f0f] pt-24 pb-20 px-6 text-white">
+      <div className="container mx-auto max-w-7xl">
+
+        <h1 className="text-4xl md:text-5xl font-bold uppercase mb-10">
           My <span className="text-[#B50000]">Wishlist</span>
         </h1>
 
         {wishlist.length === 0 ? (
-          <div className="text-center py-20" data-testid="empty-wishlist">
-            <p className="text-gray-400 text-xl mb-6">Your wishlist is empty</p>
+          <div className="text-center py-20">
+            <p className="text-gray-400 text-lg mb-6">
+              Your wishlist is empty
+            </p>
+
             <button
-              onClick={() => navigate('/games')}
-              className="bg-[#B50000] hover:bg-[#FF0000] text-white rounded-full px-8 py-3 font-bold transition-all"
-              data-testid="browse-games-button"
+              onClick={() => navigate("/games")}
+              className="bg-[#B50000] hover:bg-red-600 px-8 py-3 rounded-full font-bold transition"
             >
               Browse Games
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6" data-testid="wishlist-grid">
-            {wishlist.map(item => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
+
+            {wishlist.map((item) => (
               <motion.div
                 key={item.id}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="group relative bg-[#1a1a1a] rounded-xl overflow-hidden border border-white/5 hover:border-[#FF0000]/50 transition-all duration-300"
-                data-testid={`wishlist-item-${item.id}`}
+                whileHover={{ y: -5 }}
+                className="bg-[#1a1a1a] rounded-xl border border-white/5 hover:border-[#B50000]/50 transition overflow-hidden"
               >
-                <div className="aspect-[3/4] overflow-hidden cursor-pointer" onClick={() => navigate(`/games/${item.games?.id}`)}>
-                  <img
-                    src={item.games?.image_url}
-                    alt={item.games?.title}
-                    className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                {/* IMAGE */}
+                <div
+                  className="h-48 cursor-pointer overflow-hidden"
+                  onClick={() => navigate(`/games/${item.games.id}`)}
+                >
+                  <img loading="lazy"
+                    src={item.games.image_url}
+                    alt={item.games.title}
+                    className="w-full h-full object-cover hover:scale-105 transition duration-300"
                   />
                 </div>
+
+                {/* DETAILS */}
                 <div className="p-4">
-                  <h3 className="text-white font-semibold text-lg mb-2 line-clamp-1">{item.games?.title}</h3>
-                  <div className="flex items-center justify-between">
-                    <span className="text-2xl font-bold text-white">₹{item.games?.price}</span>
-                    <button
-                      onClick={() => handleRemove(item.games?.id)}
-                      className="text-gray-400 hover:text-[#B50000] transition-colors"
-                      data-testid={`remove-wishlist-${item.id}`}
-                    >
-                      <Trash2 className="w-5 h-5" />
+                  <h3 className="font-semibold text-base mb-2 line-clamp-1">
+                    {item.games.title}
+                  </h3>
+
+                  <div className="flex justify-between items-center">
+                    <span className="text-lg font-bold text-white">
+                      ₹{item.games.price}
+                    </span>
+
+                   <button
+  disabled={removingId === item.games.id}
+  onClick={() => handleRemove(item.games.id)}
+  className="text-gray-400 hover:text-red-500 transition disabled:opacity-50 disabled:cursor-not-allowed"
+>
+                     {removingId === item.games.id ? (
+  <Loader2 size={18} className="animate-spin" />
+) : (
+  <Trash2 size={18} />
+)}
                     </button>
                   </div>
                 </div>
               </motion.div>
             ))}
+
           </div>
         )}
       </div>

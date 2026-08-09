@@ -1,69 +1,207 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import axios from 'axios';
-import { useAuth } from './AuthContext';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+} from "react";
+import { supabase } from "../lib/supabase";
+import { useAuth } from "./AuthContext";
 
 const CartContext = createContext();
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 export const CartProvider = ({ children }) => {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+
   const [cart, setCart] = useState([]);
   const [cartCount, setCartCount] = useState(0);
+  const [loading, setLoading] = useState(false);
 
-  const fetchCart = async () => {
-    if (!token) {
+  /* =====================================================
+     ================= FETCH CART ========================
+  ===================================================== */
+
+  const fetchCart = useCallback(async () => {
+    if (!user) {
       setCart([]);
       setCartCount(0);
       return;
     }
+
     try {
-      const res = await axios.get(`${API}/cart`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setCart(res.data);
-      setCartCount(res.data.reduce((sum, item) => sum + item.quantity, 0));
+      setLoading(true);
+
+      const { data, error } = await supabase
+        .from("cart")
+        .select(`
+          id,
+          quantity,
+          games (
+            id,
+            title,
+            price,
+            steam_price,
+            image_url
+          )
+        `)
+        .eq("user_id", user.id);
+
+      if (error) throw error;
+console.log("CART DATA", data);
+      setCart(data || []);
+      setCartCount(
+        (data || []).reduce((sum, item) => sum + item.quantity, 0)
+      );
     } catch (error) {
-      console.error('Error fetching cart:', error);
+      console.error("Fetch cart error:", error.message);
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
-    if (user) {
-      fetchCart();
-    }
-  }, [user, token]);
+    fetchCart();
+  }, [fetchCart]);
+
+  /* =====================================================
+     ================= ADD TO CART =======================
+  ===================================================== */
 
   const addToCart = async (game_id, quantity = 1) => {
-    if (!token) {
-      throw new Error('Please login to add items to cart');
+    if (!user) throw new Error("Please login first");
+
+    try {
+      // Check if already exists
+      const { data: existing } = await supabase
+        .from("cart")
+        .select("id, quantity")
+        .eq("user_id", user.id)
+        .eq("game_id", game_id)
+        .single();
+
+      if (existing) {
+        // Update quantity instead of duplicate insert
+        const { error } = await supabase
+          .from("cart")
+          .update({ quantity: existing.quantity + quantity })
+          .eq("id", existing.id);
+
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("cart").insert({
+          user_id: user.id,
+          game_id,
+          quantity,
+        });
+
+        if (error) throw error;
+      }
+
+      await fetchCart();
+    } catch (error) {
+      console.error("Add to cart error:", error.message);
+      throw error;
     }
-    await axios.post(`${API}/cart`, { game_id, quantity }, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    await fetchCart();
   };
+
+  /* =====================================================
+     ================= UPDATE ITEM =======================
+  ===================================================== */
 
   const updateCartItem = async (cart_id, quantity) => {
-    await axios.put(`${API}/cart/${cart_id}?quantity=${quantity}`, {}, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    await fetchCart();
+    if (quantity < 1) {
+      await removeFromCart(cart_id);
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from("cart")
+        .update({ quantity })
+        .eq("id", cart_id);
+
+      if (error) throw error;
+
+      await fetchCart();
+    } catch (error) {
+      console.error("Update cart error:", error.message);
+      throw error;
+    }
   };
+
+  /* =====================================================
+     ================= REMOVE ITEM =======================
+  ===================================================== */
 
   const removeFromCart = async (cart_id) => {
-    await axios.delete(`${API}/cart/${cart_id}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    await fetchCart();
+    try {
+      const { error } = await supabase
+        .from("cart")
+        .delete()
+        .eq("id", cart_id);
+
+      if (error) throw error;
+
+      await fetchCart();
+    } catch (error) {
+      console.error("Remove cart error:", error.message);
+      throw error;
+    }
   };
 
-  const clearCart = () => {
-    setCart([]);
-    setCartCount(0);
+  /* =====================================================
+     ================= CLEAR CART ========================
+  ===================================================== */
+
+  const clearCart = async () => {
+    if (!user) return;
+
+    try {
+      await supabase
+        .from("cart")
+        .delete()
+        .eq("user_id", user.id);
+
+      setCart([]);
+      setCartCount(0);
+    } catch (error) {
+      console.error("Clear cart error:", error.message);
+    }
   };
+
+  /* =====================================================
+     ================= CALCULATIONS ======================
+  ===================================================== */
+
+  const subtotal = cart.reduce(
+    (sum, item) => sum + (item.games?.price || 0) * item.quantity,
+    0
+  );
+
+  const totalSteamValue = cart.reduce(
+    (sum, item) =>
+      sum + (item.games?.steam_price || 0) * item.quantity,
+    0
+  );
+
+  const totalSavings = totalSteamValue - subtotal;
 
   return (
-    <CartContext.Provider value={{ cart, cartCount, addToCart, updateCartItem, removeFromCart, clearCart, fetchCart }}>
+    <CartContext.Provider
+      value={{
+        cart,
+        cartCount,
+        loading,
+        subtotal,
+        totalSteamValue,
+        totalSavings,
+        addToCart,
+        updateCartItem,
+        removeFromCart,
+        clearCart,
+        refreshCart: fetchCart,
+      }}
+    >
       {children}
     </CartContext.Provider>
   );
