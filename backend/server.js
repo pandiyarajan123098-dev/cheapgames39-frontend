@@ -15,9 +15,11 @@ app.use(
 
 /* ================= RATE LIMITERS ================= */
 
+const isProd = process.env.NODE_ENV === "production";
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: isProd ? 100 : 100000,
   message: {
     error: "Too many requests. Please try again later.",
   },
@@ -25,7 +27,7 @@ const apiLimiter = rateLimit({
 
 const contactLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 5,
+  max: isProd ? 5 : 1000,
   message: {
     error: "Too many contact attempts.",
   },
@@ -33,9 +35,17 @@ const contactLimiter = rateLimit({
 
 const reviewLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: isProd ? 10 : 1000,
   message: {
     error: "Too many review attempts.",
+  },
+});
+
+const orderLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 15 : 100000,
+  message: {
+    error: "Too many checkout or order attempts. Please try again in a few minutes.",
   },
 });
 
@@ -43,13 +53,23 @@ const reviewLimiter = rateLimit({
    ================= MIDDLEWARE ========================
 ===================================================== */
 
+const allowedOrigins = [
+  "http://localhost:3000",
+  "https://cheapgames39store.shop",
+  "https://www.cheapgames39store.shop"
+];
+if (process.env.CORS_ORIGINS) {
+  const envOrigins = process.env.CORS_ORIGINS.split(",").map(o => o.trim());
+  envOrigins.forEach(o => {
+    if (o && !allowedOrigins.includes(o)) {
+      allowedOrigins.push(o);
+    }
+  });
+}
+
 app.use(
   cors({
-    origin: [
-      "http://localhost:3000",
-      "https://cheapgames39store.shop",
-      "https://www.cheapgames39store.shop"
-    ],
+    origin: allowedOrigins,
     credentials: true,
   })
 );
@@ -123,11 +143,22 @@ const verifyAdmin = async (req, res, next) => {
 
 
 /* =====================================================
+   ================= SHARED HELPERS ====================
+===================================================== */
+
+const MAX_QUANTITY_PER_ITEM = 10;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUUID(str) {
+  return typeof str === "string" && UUID_REGEX.test(str);
+}
+
+/* =====================================================
    ================= HEALTH CHECK ======================
 ===================================================== */
 
 app.get("/", (req, res) => {
-  res.status(200).json({ message: "Backend Running 🚀" });
+  res.status(200).json({ message: "Backend Running" });
 });
 
 /* =====================================================
@@ -152,6 +183,9 @@ app.get("/api/games", async (req, res) => {
 
 app.get("/api/games/:id", async (req, res) => {
   try {
+    if (!isValidUUID(req.params.id)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
     const { data, error } = await supabase
       .from("games")
       .select(`*, categories(name)`)
@@ -211,6 +245,9 @@ app.get("/api/wishlist", verifyUser, async (req, res) => {
 app.post("/api/wishlist/:gameId", verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
+    if (!isValidUUID(gameId)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
 const { data: existing, error: existingError } = await supabase
   .from("wishlist")
   .select("id")
@@ -239,6 +276,9 @@ if (existing) {
 app.delete("/api/wishlist/:gameId", verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
+    if (!isValidUUID(gameId)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
 
     const { error } = await supabase
       .from("wishlist")
@@ -261,43 +301,187 @@ app.delete("/api/wishlist/:gameId", verifyUser, async (req, res) => {
 
 app.get("/api/reviews/:gameId", async (req, res) => {
   try {
-  const { data, error } = await supabase
-  .from("reviews")
-  .select("*")
-  .eq("game_id", req.params.gameId)
-  .order("created_at", { ascending: false });
+    if (!isValidUUID(req.params.gameId)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
+    const { data: reviews, error: reviewErr } = await supabase
+      .from("reviews")
+      .select("*")
+      .eq("game_id", req.params.gameId)
+      .order("created_at", { ascending: false });
 
-if (error) throw error;
+    if (reviewErr) throw reviewErr;
 
-    res.status(200).json(data);
+    if (!reviews || reviews.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    const userIds = [...new Set(reviews.map(r => r.user_id).filter(Boolean))];
+    let profilesMap = {};
+    const verifiedUsers = new Set();
+    
+    if (userIds.length > 0) {
+      // Fetch profile names
+      const { data: profiles, error: profileErr } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", userIds);
+        
+      if (!profileErr && profiles) {
+        profiles.forEach(p => {
+          profilesMap[p.id] = p.full_name;
+        });
+      }
+
+      // Query database to see if these users purchased the current game in paid/completed orders
+      const { data: orders, error: orderErr } = await supabase
+        .from("orders")
+        .select(`
+          user_id,
+          status,
+          order_items (
+            game_id
+          )
+        `)
+        .in("user_id", userIds)
+        .in("status", ["completed", "delivered", "paid"]);
+
+      if (!orderErr && orders) {
+        orders.forEach(o => {
+          if (o.order_items) {
+            o.order_items.forEach(item => {
+              if (String(item.game_id) === String(req.params.gameId)) {
+                verifiedUsers.add(o.user_id);
+              }
+            });
+          }
+        });
+      }
+    }
+
+    const reviewsWithProfiles = reviews.map(r => ({
+      ...r,
+      is_verified: verifiedUsers.has(r.user_id),
+      profiles: {
+        full_name: profilesMap[r.user_id] || "Verified Customer"
+      }
+    }));
+
+    // Filter to only display approved/non-rejected reviews (safely fallback if status col doesn't exist)
+    const approvedReviews = reviewsWithProfiles.filter(r => r.status === "approved" || r.status === null || r.status === undefined);
+
+    res.status(200).json(approvedReviews);
   } catch (err) {
     console.error("Review fetch error:", err.message);
     res.status(500).json({ error: "Failed to fetch reviews" });
   }
 });
 
+app.get("/api/reviews/eligible/:gameId", verifyUser, async (req, res) => {
+  try {
+    const { gameId } = req.params;
+    if (!isValidUUID(gameId)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
+
+    // Check if user already reviewed
+    const { data: existingReview, error: revErr } = await supabase
+      .from("reviews")
+      .select("id, rating, comment")
+      .eq("user_id", req.user.id)
+      .eq("game_id", gameId)
+      .maybeSingle();
+
+    if (revErr) throw revErr;
+
+    // Check if user purchased in a valid order
+    const { data: purchaseCheck, error: purchErr } = await supabase
+      .from("orders")
+      .select("id, order_items!inner(game_id)")
+      .eq("user_id", req.user.id)
+      .in("status", ["paid", "completed", "delivered"])
+      .eq("order_items.game_id", gameId)
+      .limit(1);
+
+    if (purchErr) throw purchErr;
+
+    const hasPurchased = purchaseCheck && purchaseCheck.length > 0;
+
+    res.status(200).json({
+      eligible: hasPurchased && !existingReview,
+      hasPurchased,
+      alreadyReviewed: !!existingReview,
+      existingReview
+    });
+  } catch (err) {
+    console.error("Eligibility check error:", err.message);
+    res.status(500).json({ error: "Failed to check eligibility" });
+  }
+});
+
+// P4: Reviews — require purchase verification before allowing a review
 app.post("/api/reviews", reviewLimiter, verifyUser, async (req, res) => {
   try {
     const { game_id, rating, comment } = req.body;
 
-if (!game_id) {
-  return res.status(400).json({ error: "Game ID required" });
-}
+    // Input validation
+    if (!game_id || !isValidUUID(String(game_id))) {
+      return res.status(400).json({ error: "Valid Game ID required" });
+    }
 
-if (!rating || rating < 1 || rating > 5) {
-  return res.status(400).json({ error: "Rating must be between 1 and 5" });
-}
+    const ratingNum = Number(rating);
+    if (isNaN(ratingNum) || !Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+      return res.status(400).json({ error: "Rating must be an integer between 1 and 5" });
+    }
 
-if (comment && comment.length > 300) {
-  return res.status(400).json({ error: "Comment too long" });
-}
+    const trimmedComment = comment ? comment.trim() : "";
+    if (!trimmedComment || trimmedComment.length < 5 || trimmedComment.length > 1000) {
+      return res.status(400).json({ error: "Comment must be between 5 and 1000 characters" });
+    }
 
+    // Verify duplicate review check (1 review per product)
+    const { data: existingReview, error: dupError } = await supabase
+      .from("reviews")
+      .select("id")
+      .eq("user_id", req.user.id)
+      .eq("game_id", game_id)
+      .maybeSingle();
+
+    if (dupError) {
+      console.error("Review duplicate check error:", dupError.message);
+      return res.status(500).json({ error: "Failed to verify review status" });
+    }
+
+    if (existingReview) {
+      return res.status(400).json({ error: "You have already reviewed this game" });
+    }
+
+    // P4: Verify the user has a paid/completed order containing this game
+    const { data: purchaseCheck, error: purchaseError } = await supabase
+      .from("orders")
+      .select("id, order_items!inner(game_id)")
+      .eq("user_id", req.user.id)
+      .in("status", ["paid", "completed", "delivered"])
+      .eq("order_items.game_id", game_id)
+      .limit(1);
+
+    if (purchaseError) {
+      console.error("Review purchase check error:", purchaseError.message);
+      return res.status(500).json({ error: "Failed to verify purchase" });
+    }
+
+    if (!purchaseCheck || purchaseCheck.length === 0) {
+      return res.status(403).json({ error: "You must purchase this game before submitting a review" });
+    }
+
+    // Insert the review with status default 'approved'
     const { error } = await supabase.from("reviews").insert([
       {
         user_id: req.user.id,
         game_id,
-        rating,
-        comment,
+        rating: ratingNum,
+        comment: trimmedComment,
+        status: "approved"
       },
     ]);
 
@@ -314,7 +498,9 @@ if (comment && comment.length > 300) {
    ===================== ORDERS ========================
 ===================================================== */
 
-app.post("/api/orders", verifyUser, async (req, res) => {
+// ================= CREATE ORDER (P1: SERVER-SIDE PRICE CALCULATION) =================
+
+app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
   try {
     const {
       billing_name,
@@ -322,43 +508,149 @@ app.post("/api/orders", verifyUser, async (req, res) => {
       billing_address,
       billing_city,
       billing_zip,
-      total_price,
+      items,           // array of { game_id, quantity } — prices are IGNORED from client
+      idempotency_key, // optional: UUID generated by frontend per checkout session
     } = req.body;
 
- if (!billing_name || billing_name.trim().length < 3) {
-  return res.status(400).json({ error: "Invalid name" });
-}
+    // --- Billing Validation ---
+    if (!billing_name || typeof billing_name !== "string" || billing_name.trim().length < 2) {
+      return res.status(400).json({ error: "Invalid name" });
+    }
+    if (!billing_email || typeof billing_email !== "string" || !billing_email.includes("@") || billing_email.length > 254) {
+      return res.status(400).json({ error: "Invalid email" });
+    }
+    // Part 3: Phone is optional but validated if provided
+    const billing_phone = req.body.billing_phone;
+    if (billing_phone && (typeof billing_phone !== "string" || billing_phone.trim().length > 20)) {
+      return res.status(400).json({ error: "Invalid phone number" });
+    }
+    if (billing_address && (typeof billing_address !== "string" || billing_address.length > 300)) {
+      return res.status(400).json({ error: "Address too long" });
+    }
+    if (billing_city && (typeof billing_city !== "string" || billing_city.length > 100)) {
+      return res.status(400).json({ error: "City name too long" });
+    }
+    if (billing_zip && (typeof billing_zip !== "string" || billing_zip.length > 20)) {
+      return res.status(400).json({ error: "ZIP code too long" });
+    }
 
-if (!billing_email || !billing_email.includes("@")) {
-  return res.status(400).json({ error: "Invalid email" });
-}
+    // --- Items Validation ---
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: "Order must contain at least one item" });
+    }
+    if (items.length > 50) {
+      return res.status(400).json({ error: "Too many items in order" });
+    }
+    for (const item of items) {
+      if (!item.game_id || !isValidUUID(String(item.game_id))) {
+        return res.status(400).json({ error: "Invalid game ID in order" });
+      }
+      const qty = Number(item.quantity);
+      if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QUANTITY_PER_ITEM) {
+        return res.status(400).json({ error: `Quantity must be between 1 and ${MAX_QUANTITY_PER_ITEM}` });
+      }
+    }
 
-if (!total_price || total_price <= 0) {
-  return res.status(400).json({ error: "Invalid total price" });
-}
+    // --- P1: SERVER-SIDE PRICE CALCULATION ---
 
-if (billing_address && billing_address.length > 200) {
-  return res.status(400).json({ error: "Address too long" });
-}
+    // --- P1: SERVER-SIDE PRICE CALCULATION ---
+    // Extract unique game IDs requested
+    const gameIds = [...new Set(items.map(i => i.game_id))];
+
+    // Query actual prices from database — never trust client prices
+    const { data: gamesFromDb, error: gamesError } = await supabase
+      .from("games")
+      .select("id, title, price, in_stock")
+      .in("id", gameIds);
+
+    if (gamesError) {
+      console.error("Order: games fetch error:", gamesError.message);
+      return res.status(500).json({ error: "Failed to validate order items" });
+    }
+
+    // Build a lookup map from the database results
+    const gameMap = {};
+    for (const g of (gamesFromDb || [])) {
+      gameMap[g.id] = g;
+    }
+
+    // Validate every requested game and compute server-side totals
+    const validatedItems = [];
+    let serverTotal = 0;
+
+    for (const item of items) {
+      const game = gameMap[item.game_id];
+
+      // Game must exist
+      if (!game) {
+        return res.status(400).json({ error: `Game not found: ${item.game_id}` });
+      }
+
+      // Game must be in stock
+      if (game.in_stock === false) {
+        return res.status(400).json({ error: `Game is out of stock: ${game.title}` });
+      }
+
+      // Price must be a positive number in the database
+      if (!game.price || game.price <= 0) {
+        return res.status(400).json({ error: `Invalid price configuration for: ${game.title}` });
+      }
+
+      const qty = Number(item.quantity);
+      const trustedPrice = Number(game.price); // ← ONLY the DB price is used
+      const lineTotal = trustedPrice * qty;
+
+      validatedItems.push({
+        game_id: item.game_id,
+        quantity: qty,
+        price: trustedPrice, // ← DB price stored in order_items
+      });
+
+      serverTotal += lineTotal;
+    }
+
+    // Round to 2 decimal places to avoid floating-point errors
+    serverTotal = Math.round(serverTotal * 100) / 100;
+
+    if (serverTotal <= 0) {
+      return res.status(400).json({ error: "Order total must be greater than zero" });
+    }
+
+    const insertPayload = {
+      user_id: req.user.id,
+      billing_name: billing_name.trim(),
+      billing_email: billing_email.trim().toLowerCase(),
+      billing_address: billing_address ? billing_address.trim() : null,
+      billing_city: billing_city ? billing_city.trim() : null,
+      billing_zip: billing_zip ? billing_zip.trim() : null,
+      total_price: serverTotal,   // ← ONLY the server-calculated total is stored
+      status: "pending_payment",
+    };
 
     const { data, error } = await supabase
       .from("orders")
-      .insert([
-        {
-          user_id: req.user.id,
-          billing_name,
-          billing_email,
-          billing_address,
-          billing_city,
-          billing_zip,
-          total_price,
-          status: "pending",
-        },
-      ])
+      .insert([insertPayload])
       .select()
       .single();
 
     if (error) throw error;
+
+    // --- Insert order_items with SERVER-VERIFIED prices ---
+    const itemsToInsert = validatedItems.map(item => ({
+      order_id: data.id,
+      game_id: item.game_id,
+      quantity: item.quantity,
+      price: item.price, // ← DB price, never client price
+    }));
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .insert(itemsToInsert);
+
+    if (itemsError) {
+      console.error("Failed to insert order items:", itemsError.message);
+      // Order created but items failed — log for manual recovery
+    }
 
     res.status(201).json(data);
   } catch (err) {
@@ -367,22 +659,62 @@ if (billing_address && billing_address.length > 200) {
   }
 });
 
-app.put("/api/orders/:id", verifyUser, async (req, res) => {
+// P12: Payment submission — auth + ownership verified, transaction ID validated
+app.put("/api/orders/:id", orderLimiter, verifyUser, async (req, res) => {
   try {
+    const orderId = req.params.id;
+
+    if (!isValidUUID(orderId)) {
+      return res.status(400).json({ error: "Invalid order ID" });
+    }
+
     const { transaction_id } = req.body;
-if (!transaction_id || transaction_id.trim().length < 5) {
-  return res.status(400).json({
-    error: "Invalid transaction ID"
-  });
-}
+
+    if (
+      !transaction_id ||
+      typeof transaction_id !== "string" ||
+      transaction_id.trim().length < 8 ||
+      transaction_id.trim().length > 100
+    ) {
+      return res.status(400).json({ error: "Invalid transaction ID" });
+    }
+
+    // Verify the order belongs to this user and is in pending state
+    const { data: existingOrder, error: fetchError } = await supabase
+      .from("orders")
+      .select("id, user_id, status")
+      .eq("id", orderId)
+      .maybeSingle();
+
+    if (fetchError || !existingOrder) {
+      return res.status(404).json({ error: "Order not found" });
+    }
+
+    // P12: Ownership check — cannot submit payment for another user's order
+    if (existingOrder.user_id !== req.user.id) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    // Part 3: Only allow payment submission on pending orders
+    // Also block if already submitted/verified (customer can't re-submit)
+    const payableStatuses = ["pending", "pending_payment"];
+    if (!payableStatuses.includes(existingOrder.status)) {
+      const alreadyMsg = existingOrder.status === "submitted"
+        ? "Payment already submitted — awaiting admin verification"
+        : existingOrder.status === "paid" || existingOrder.status === "completed"
+        ? "This order has already been paid"
+        : "Order is not in a payable state";
+      return res.status(400).json({ error: alreadyMsg });
+    }
+
     const { data, error } = await supabase
       .from("orders")
       .update({
-        transaction_id,
-        status: "paid",
+        transaction_id: transaction_id.trim(),
+        status: "submitted",
       })
-      .eq("id", req.params.id)
-      .eq("user_id", req.user.id)
+      .eq("id", orderId)
+      .eq("user_id", req.user.id) // Double-check ownership at DB level
       .select()
       .single();
 
@@ -392,6 +724,357 @@ if (!transaction_id || transaction_id.trim().length < 5) {
   } catch (err) {
     console.error("Order update error:", err.message);
     res.status(500).json({ error: "Failed to update order" });
+  }
+});
+
+/* ================= P3: CUSTOMER HISTORY (must be BEFORE /:id) ================= */
+app.get("/api/orders/user", verifyUser, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("orders")
+      .select(`
+        *,
+        order_items (
+          *,
+          games (
+            title,
+            image_url
+          )
+        )
+      `)
+      .eq("user_id", req.user.id)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    const scrubbedData = (data || []).map(o => {
+      const copy = { ...o };
+      delete copy.admin_notes;
+      if (copy.status !== "delivered" && copy.status !== "completed") {
+        delete copy.delivery_details;
+      }
+      return copy;
+    });
+
+    res.status(200).json(scrubbedData);
+  } catch (err) {
+    console.error("Fetch user orders error:", err.message);
+    res.status(500).json({ error: "Failed to fetch user orders" });
+  }
+});
+
+/* ================= P2: ORDER DETAILS — AUTH + OWNERSHIP REQUIRED ================= */
+app.get("/api/orders/:id", verifyUser, async (req, res) => {
+  try {
+    const orderId = req.params.id;
+
+    if (!isValidUUID(orderId)) {
+      return res.status(400).json({ error: "Invalid order ID" });
+    }
+
+    const { data, error } = await supabase
+      .from("orders")
+      .select(`
+        *,
+        order_items (
+          *,
+          games (
+            title,
+            image_url
+          )
+        )
+      `)
+      .eq("id", orderId)
+      .maybeSingle();
+
+    if (error) {
+      console.error("Fetch order details error:", error.message);
+      return res.status(500).json({ error: "Failed to fetch order details" });
+    }
+
+    if (!data) {
+      // Return 404 regardless of whether it belongs to someone else — don't leak existence
+      return res.status(404).json({ error: "Order not found" });
+    }
+
+    // P2: Ownership check — customer can only view their own orders
+    // Admins are handled separately via /api/admin/orders
+    if (data.user_id !== req.user.id) {
+      // Return 404 to avoid leaking that the order exists
+      return res.status(404).json({ error: "Order not found" });
+    }
+
+    delete data.admin_notes;
+    if (data.status !== "delivered" && data.status !== "completed") {
+      delete data.delivery_details;
+    }
+
+    res.status(200).json(data);
+  } catch (err) {
+    console.error("Fetch order details error:", err.message);
+    res.status(500).json({ error: "Failed to fetch order details" });
+  }
+});
+
+/* ================= ADMIN ORDER MANAGEMENT & STATS ================= */
+app.get("/api/admin/orders", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { data: orders, error } = await supabase
+      .from("orders")
+      .select(`
+        *,
+        order_items (
+          *,
+          games (
+            title,
+            image_url
+          )
+        )
+      `)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    if (!orders || orders.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    const userIds = [...new Set(orders.map(o => o.user_id).filter(Boolean))];
+    let profilesMap = {};
+
+    if (userIds.length > 0) {
+      const { data: profiles, error: profileErr } = await supabase
+        .from("profiles")
+        .select("id, full_name, email")
+        .in("id", userIds);
+
+      if (!profileErr && profiles) {
+        profiles.forEach(p => {
+          profilesMap[p.id] = {
+            full_name: p.full_name,
+            email: p.email
+          };
+        });
+      }
+    }
+
+    const ordersWithProfiles = orders.map(o => ({
+      ...o,
+      profiles: profilesMap[o.user_id] || {
+        full_name: "Verified Customer",
+        email: o.billing_email || ""
+      }
+    }));
+
+    res.status(200).json(ordersWithProfiles);
+  } catch (err) {
+    console.error("Admin fetch orders error:", err.message);
+    res.status(500).json({ error: "Failed to fetch all orders" });
+  }
+});
+
+app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const orderId = req.params.id;
+    if (!isValidUUID(orderId)) {
+      return res.status(400).json({ error: "Invalid order ID" });
+    }
+
+    const { status, payment_status, delivery_method, delivery_details, admin_notes } = req.body;
+
+    // Fetch existing order to check current state
+    const { data: existing, error: fetchErr } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("id", orderId)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      return res.status(404).json({ error: "Order not found" });
+    }
+
+    const updates = {};
+
+    // 1. Handle payment status changes & transitions (mapped directly to status)
+    if (payment_status !== undefined) {
+      if (payment_status === "paid") {
+        updates.status = "processing"; // Move to processing automatically
+      } else if (payment_status === "failed") {
+        updates.status = "pending_payment"; // Let customer submit UTR again
+      }
+    }
+
+    // 2. Handle order status changes & validation
+    if (status !== undefined) {
+      updates.status = status;
+    }
+
+    const { data, error } = await supabase
+      .from("orders")
+      .update(updates)
+      .eq("id", orderId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    res.status(200).json(data);
+  } catch (err) {
+    console.error("Admin order update error:", err.message);
+    res.status(500).json({ error: "Failed to update order details" });
+  }
+});
+
+/* =====================================================
+   ================= ADMIN REVIEWS =====================
+===================================================== */
+
+app.get("/api/admin/reviews", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { data: reviews, error } = await supabase
+      .from("reviews")
+      .select(`
+        *,
+        games (
+          title
+        )
+      `)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    if (!reviews || reviews.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    const userIds = [...new Set(reviews.map(r => r.user_id).filter(Boolean))];
+    let profilesMap = {};
+
+    if (userIds.length > 0) {
+      const { data: profiles, error: profileErr } = await supabase
+        .from("profiles")
+        .select("id, full_name, email")
+        .in("id", userIds);
+
+      if (!profileErr && profiles) {
+        profiles.forEach(p => {
+          profilesMap[p.id] = {
+            full_name: p.full_name,
+            email: p.email
+          };
+        });
+      }
+    }
+
+    // Check purchase history for all reviews to calculate verified status
+    const verifiedUsersByGame = new Set();
+    const { data: orders, error: orderErr } = await supabase
+      .from("orders")
+      .select(`
+        user_id,
+        order_items (
+          game_id
+        )
+      `)
+      .in("user_id", userIds)
+      .in("status", ["completed", "delivered", "paid"]);
+
+    if (!orderErr && orders) {
+      orders.forEach(o => {
+        if (o.order_items) {
+          o.order_items.forEach(item => {
+            verifiedUsersByGame.add(`${o.user_id}-${item.game_id}`);
+          });
+        }
+      });
+    }
+
+    const reviewsWithProfiles = reviews.map(r => ({
+      ...r,
+      is_verified: verifiedUsersByGame.has(`${r.user_id}-${r.game_id}`),
+      profiles: profilesMap[r.user_id] || {
+        full_name: "Verified Customer",
+        email: ""
+      }
+    }));
+
+    res.status(200).json(reviewsWithProfiles);
+  } catch (err) {
+    console.error("Admin fetch reviews error:", err.message);
+    res.status(500).json({ error: "Failed to fetch all reviews" });
+  }
+});
+
+app.put("/api/admin/reviews/:id/status", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: "Invalid review ID" });
+    }
+    const { status } = req.body;
+    if (!status || !["approved", "pending", "rejected"].includes(status)) {
+      return res.status(400).json({ error: "Invalid status" });
+    }
+    const { data, error } = await supabase
+      .from("reviews")
+      .update({ status })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error) throw error;
+    res.status(200).json(data);
+  } catch (err) {
+    console.error("Admin review status update error:", err.message);
+    res.status(500).json({ error: "Failed to update review status" });
+  }
+});
+
+app.delete("/api/admin/reviews/:id", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: "Invalid review ID" });
+    }
+    const { error } = await supabase
+      .from("reviews")
+      .delete()
+      .eq("id", id);
+
+    if (error) throw error;
+    res.status(200).json({ success: true });
+  } catch (err) {
+    console.error("Admin review delete error:", err.message);
+    res.status(500).json({ error: "Failed to delete review" });
+  }
+});
+
+app.get("/api/admin/stats", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    // 1. Get counts
+    const { count: productsCount } = await supabase.from("games").select("id", { count: "exact", head: true });
+    const { count: usersCount } = await supabase.from("profiles").select("id", { count: "exact", head: true });
+    const { data: allOrders, error: ordErr } = await supabase.from("orders").select("total_price, status");
+
+    if (ordErr) throw ordErr;
+
+    const ordersCount = allOrders.length;
+    const completedOrders = allOrders.filter(o => o.status === "completed" || o.status === "paid" || o.status === "delivered");
+    const totalRevenue = completedOrders.reduce((sum, o) => sum + (o.total_price || 0), 0);
+
+    // 2. Get recent reviews count or average rating
+    const { data: recentReviews } = await supabase.from("reviews").select("rating").limit(10);
+    const avgRating = recentReviews && recentReviews.length ? (recentReviews.reduce((sum, r) => sum + r.rating, 0) / recentReviews.length).toFixed(1) : 4.8;
+
+    res.status(200).json({
+      revenue: totalRevenue,
+      orders: ordersCount,
+      products: productsCount || 0,
+      users: usersCount || 0,
+      rating: parseFloat(avgRating)
+    });
+  } catch (err) {
+    console.error("Admin stats fetch error:", err.message);
+    res.status(500).json({ error: "Failed to fetch admin stats" });
   }
 });
 
@@ -493,6 +1176,10 @@ if (!category_id) {
 
 app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
   try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
 
 const {
   title,
@@ -555,11 +1242,11 @@ const { data, error } = await supabase
 
 app.delete("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
   try {
-    if (!req.params.id) {
-  return res.status(400).json({
-    error: "Game ID required"
-  });
-}
+    if (!isValidUUID(req.params.id)) {
+      return res.status(400).json({
+        error: "Invalid Game ID"
+      });
+    }
     const { error } = await supabase
       .from("games")
       .delete()
@@ -576,22 +1263,130 @@ app.delete("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
 });
 
 
-app.use((err, req, res, next) => {
-  console.error(err.stack);
+/* =====================================================
+   ================= COUPONS VALIDATION ================
+===================================================== */
+app.post("/api/coupons/validate", async (req, res) => {
+  try {
+    const { code, cart_total } = req.body;
+    if (!code || typeof code !== "string") {
+      return res.status(400).json({ error: "Coupon code is required" });
+    }
 
-  res.status(500).json({
-    error: "Something went wrong"
-  });
+    const { data: coupon, error } = await supabase
+      .from("coupons")
+      .select("*")
+      .eq("code", code.trim().toUpperCase())
+      .eq("is_active", true)
+      .maybeSingle();
+
+    if (error || !coupon) {
+      return res.status(404).json({ error: "Invalid coupon code" });
+    }
+
+    const now = new Date();
+    if (coupon.starts_at && new Date(coupon.starts_at) > now) {
+      return res.status(400).json({ error: "Coupon is not active yet" });
+    }
+    if (coupon.expires_at && new Date(coupon.expires_at) < now) {
+      return res.status(400).json({ error: "Coupon has expired" });
+    }
+
+    const minVal = parseFloat(coupon.minimum_order_value) || 0;
+    if (parseFloat(cart_total) < minVal) {
+      return res.status(400).json({ error: `Minimum order value to apply this coupon is ₹${minVal}` });
+    }
+
+    res.status(200).json({
+      success: true,
+      coupon: {
+        code: coupon.code,
+        discount_type: coupon.discount_type,
+        discount_value: parseFloat(coupon.discount_value),
+        maximum_discount: coupon.maximum_discount ? parseFloat(coupon.maximum_discount) : null
+      }
+    });
+  } catch (err) {
+    console.error("Coupon validation error:", err.message);
+    res.status(500).json({ error: "Failed to validate coupon" });
+  }
+});
+
+/* =====================================================
+   ================= LIGHTWEIGHT TRACKING ==============
+===================================================== */
+app.post("/api/analytics/track", async (req, res) => {
+  try {
+    const { event_name, metadata } = req.body;
+    if (!event_name) {
+      return res.status(400).json({ error: "Event name is required" });
+    }
+
+    // Security check: Scrub any potential sensitive fields from metadata
+    const scrubbedMetadata = { ...(metadata || {}) };
+    const sensitiveKeys = [
+      "password", "confirmPassword", "pass", "pwd", "secret", "token",
+      "upi", "phone", "email", "credentials", "notes", "admin_notes", "delivery_details"
+    ];
+    sensitiveKeys.forEach(k => {
+      delete scrubbedMetadata[k];
+      Object.keys(scrubbedMetadata).forEach(mk => {
+        if (mk.toLowerCase().includes(k)) {
+          delete scrubbedMetadata[mk];
+        }
+      });
+    });
+
+    // Check if user is logged in
+    let resolvedUserId = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.split(" ")[1];
+      const { data: { user: authUser } } = await supabase.auth.getUser(token);
+      if (authUser) {
+        resolvedUserId = authUser.id;
+      }
+    }
+
+    const { error } = await supabase
+      .from("analytics_events")
+      .insert([{
+        user_id: resolvedUserId,
+        event_name,
+        metadata: scrubbedMetadata
+      }]);
+
+    if (error) {
+      // Don't fail the request, just log it internally
+      console.warn("Analytics insertion warning:", error.message);
+    }
+
+    res.status(200).json({ success: true });
+  } catch (err) {
+    // Return 200/success even on analytics catch blocks to avoid breaking client journeys
+    console.error("Analytics crash warning:", err.message);
+    res.status(200).json({ success: true });
+  }
+});
+
+
+// P13: Global error handler — never expose stack traces or internal details in production
+app.use((err, req, res, next) => {
+  if (isProd) {
+    console.error("Unhandled error:", err.message);
+    return res.status(500).json({ error: "Internal server error" });
+  }
+  // In development, provide more detail
+  console.error(err.stack);
+  return res.status(500).json({ error: err.message || "Something went wrong" });
 });
 
 app.use((req, res) => {
-  res.status(404).json({
-    error: "Route not found"
-  });
+  res.status(404).json({ error: "Route not found" });
 });
 
 
 app.listen(PORT, () => {
-  console.log(`🚀 Server running on port ${PORT}`);
+  console.log(`Server running on port ${PORT}`);
 });
 
