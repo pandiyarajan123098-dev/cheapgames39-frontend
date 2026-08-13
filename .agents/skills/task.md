@@ -1,0 +1,7 @@
+- [x] Create Breadcrumbs component
+- [x] Update Header with categories state, mobile accordion drawer, and desktop navigation menu
+- [/] Update GameDetails page to use new Breadcrumbs and correct category links
+- [ ] Update Games page to use Breadcrumbs and correct active chip removals
+- [ ] Update Home page quick categories discovery rail
+- [ ] Update other pages with new Breadcrumbs
+- [ ] Run production compilation build and verify functionality
