@@ -27,7 +27,7 @@
  */
 
 import React, { useState, useRef, useCallback, useEffect } from "react";
-import { ShoppingCart, Check } from "lucide-react";
+import { ShoppingCart, Check } from "@phosphor-icons/react";
 
 // ─── Phase names ─────────────────────────────────────────────────────────────
 const P = {
@@ -204,7 +204,7 @@ export const AddToCartButton = ({
         )}
         {showCheck && (
           <span className="cg39-atc-icon-check">
-            <Check className="w-4 h-4" strokeWidth={2.5} />
+            <Check className="w-4 h-4" weight="bold" />
           </span>
         )}
       </span>

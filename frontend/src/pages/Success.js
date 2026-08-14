@@ -4,20 +4,22 @@ import axios from "axios";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 import {
-  CheckCircle2,
-  Clock3,
+  CheckCircle as CheckCircle2,
+  Clock as Clock3,
   Copy,
   Check,
-  ChevronRight,
+  CaretRight as ChevronRight,
   ShoppingBag,
   CreditCard,
   ShieldCheck,
-  PackageCheck,
-  KeyRound,
-  MessageCircle,
+  Package as PackageCheck,
+  Key as KeyRound,
+  ChatCircle as MessageCircle,
   ArrowRight,
-  LockKeyhole,
-} from "lucide-react";
+  Lock as LockKeyhole,
+} from "@phosphor-icons/react";
+import { Breadcrumbs } from "../components/Breadcrumbs";
+import { FaWhatsapp } from "react-icons/fa";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 const WHATSAPP_NUMBER = "916379490178";
@@ -112,7 +114,7 @@ const Success = () => {
   /* ── Loading skeleton ── */
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#080808] text-white pt-24 pb-20 px-4 sm:px-6 font-sans">
+      <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans">
         <div className="max-w-[760px] mx-auto space-y-6 animate-pulse">
           <Skeleton className="h-4 w-1/4" />
           <Skeleton className="h-48 w-full" />
@@ -136,17 +138,14 @@ const Success = () => {
   const savings = steamTotal - (order.total_price || 0);
 
   return (
-    <div className="min-h-screen bg-[#080808] text-white pt-24 pb-20 px-4 sm:px-6 font-sans">
+    <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans">
       <div className="max-w-[760px] mx-auto">
 
         {/* BREADCRUMB */}
-        <nav className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500 mb-6 select-none uppercase tracking-wider">
-          <Link to="/" className="hover:text-[#E00000] transition">Home</Link>
-          <ChevronRight className="w-3 h-3 text-zinc-700" />
-          <Link to="/dashboard" className="hover:text-[#E00000] transition">Dashboard</Link>
-          <ChevronRight className="w-3 h-3 text-zinc-700" />
-          <span className="text-white font-bold">Order Confirmation</span>
-        </nav>
+        <Breadcrumbs paths={[
+          { label: "Dashboard", path: "/dashboard" },
+          { label: "Order Confirmation" }
+        ]} />
 
         {/* ── HERO CONFIRMATION CARD ── */}
         <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-10 text-center mb-6 shadow-xl">
@@ -321,10 +320,10 @@ const Success = () => {
               const msg = `Hi CG39 support, I need help with my order. Order ID: #${order.id}`;
               window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`, "_blank");
             }}
-            className="flex items-center gap-2 bg-green-50 hover:bg-green-100 border border-green-200 hover:border-green-300 text-green-700 hover:text-green-800 rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition shrink-0 min-h-[44px]"
+            className="flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition shrink-0 min-h-[44px]"
             aria-label="Chat with support on WhatsApp"
           >
-            <MessageCircle className="w-4 h-4" />
+            <FaWhatsapp className="w-4 h-4" />
             Chat on WhatsApp
           </button>
         </div>

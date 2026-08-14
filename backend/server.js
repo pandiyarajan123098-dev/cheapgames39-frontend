@@ -895,10 +895,12 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
 
     const updates = {};
 
-    // 1. Handle payment status changes & transitions (mapped directly to status)
+    // 1. Handle payment status changes & transitions
     if (payment_status !== undefined) {
+      updates.payment_status = payment_status;
       if (payment_status === "paid") {
         updates.status = "processing"; // Move to processing automatically
+        updates.verified_at = new Date().toISOString();
       } else if (payment_status === "failed") {
         updates.status = "pending_payment"; // Let customer submit UTR again
       }
@@ -907,6 +909,22 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
     // 2. Handle order status changes & validation
     if (status !== undefined) {
       updates.status = status;
+      if (status === "completed" || status === "delivered") {
+        updates.delivered_at = new Date().toISOString();
+        updates.completed_at = new Date().toISOString();
+      } else if (status === "cancelled") {
+        updates.cancelled_at = new Date().toISOString();
+      }
+    }
+
+    if (delivery_method !== undefined) {
+      updates.delivery_method = delivery_method;
+    }
+    if (delivery_details !== undefined) {
+      updates.delivery_details = delivery_details;
+    }
+    if (admin_notes !== undefined) {
+      updates.admin_notes = admin_notes;
     }
 
     const { data, error } = await supabase
@@ -921,6 +939,164 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
   } catch (err) {
     console.error("Admin order update error:", err.message);
     res.status(500).json({ error: "Failed to update order details" });
+  }
+});
+
+/* =====================================================
+   ================= ADMIN CATEGORIES ==================
+   ===================================================== */
+
+app.post("/api/admin/categories", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { name } = req.body;
+    if (!name || typeof name !== "string" || name.trim().length < 2) {
+      return res.status(400).json({ error: "Invalid category name" });
+    }
+
+    const { data, error } = await supabase
+      .from("categories")
+      .insert([{ name: name.trim() }])
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === "23505") { // Unique key constraint
+        return res.status(400).json({ error: "Category name already exists" });
+      }
+      throw error;
+    }
+
+    res.status(201).json(data);
+  } catch (err) {
+    console.error("Admin create category error:", err.message);
+    res.status(500).json({ error: "Failed to create category" });
+  }
+});
+
+app.put("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const catId = req.params.id;
+    const { name } = req.body;
+    
+    if (!name || typeof name !== "string" || name.trim().length < 2) {
+      return res.status(400).json({ error: "Invalid category name" });
+    }
+
+    const { data, error } = await supabase
+      .from("categories")
+      .update({ name: name.trim() })
+      .eq("id", catId)
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === "23505") {
+        return res.status(400).json({ error: "Category name already exists" });
+      }
+      throw error;
+    }
+
+    res.status(200).json(data);
+  } catch (err) {
+    console.error("Admin update category error:", err.message);
+    res.status(500).json({ error: "Failed to update category" });
+  }
+});
+
+app.delete("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const catId = req.params.id;
+
+    // Check if there are games referencing this category
+    const { count, error: gameCountErr } = await supabase
+      .from("games")
+      .select("id", { count: "exact", head: true })
+      .eq("category_id", catId);
+
+    if (gameCountErr) throw gameCountErr;
+
+    if (count > 0) {
+      return res.status(400).json({ 
+        error: "Cannot delete category because it contains games. Move or delete the games first." 
+      });
+    }
+
+    const { error } = await supabase
+      .from("categories")
+      .delete()
+      .eq("id", catId);
+
+    if (error) throw error;
+
+    res.status(200).json({ success: true });
+  } catch (err) {
+    console.error("Admin delete category error:", err.message);
+    res.status(500).json({ error: "Failed to delete category" });
+  }
+});
+
+/* =====================================================
+   ================= ADMIN CUSTOMERS ===================
+   ===================================================== */
+
+app.get("/api/admin/users", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { data: profiles, error: profErr } = await supabase
+      .from("profiles")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (profErr) throw profErr;
+
+    // Fetch all orders to compute stats
+    const { data: orders, error: ordErr } = await supabase
+      .from("orders")
+      .select("user_id, total_price, status");
+
+    if (ordErr) throw ordErr;
+
+    const userStats = {};
+    orders.forEach(o => {
+      if (!o.user_id) return;
+      if (!userStats[o.user_id]) {
+        userStats[o.user_id] = { count: 0, spent: 0 };
+      }
+      userStats[o.user_id].count += 1;
+      if (["completed", "paid", "delivered", "processing"].includes(o.status)) {
+        userStats[o.user_id].spent += (o.total_price || 0);
+      }
+    });
+
+    const profilesWithStats = profiles.map(p => ({
+      ...p,
+      orders_count: userStats[p.id]?.count || 0,
+      total_spent: userStats[p.id]?.spent || 0
+    }));
+
+    res.status(200).json(profilesWithStats);
+  } catch (err) {
+    console.error("Admin fetch users error:", err.message);
+    res.status(500).json({ error: "Failed to fetch store users" });
+  }
+});
+
+/* =====================================================
+   ================= ADMIN SUPPORT =====================
+   ===================================================== */
+
+app.get("/api/admin/contacts", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("contact_message")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    res.status(200).json(data || []);
+  } catch (err) {
+    console.error("Admin fetch contact messages error:", err.message);
+    res.status(500).json({ error: "Failed to fetch support messages" });
   }
 });
 
