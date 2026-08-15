@@ -27,9 +27,10 @@ import {
 } from "@phosphor-icons/react";
 import OrderProcessingLoader from "../components/OrderProcessingLoader";
 import { FaWhatsapp } from "react-icons/fa";
+import { getWhatsAppOrderUrl, WHATSAPP_SUPPORT_NUMBER } from "../utils/whatsapp";
 
 const API_BASE = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
-const WHATSAPP_NUMBER = "916379490178";
+const WHATSAPP_NUMBER = WHATSAPP_SUPPORT_NUMBER;
 
 // Safe UUID Generator
 const generateUUID = () => {
@@ -57,9 +58,9 @@ const Checkout = () => {
   const [purchasedGameIds, setPurchasedGameIds] = useState([]);
   const [copied, setCopied] = useState(false);
 
-  // Prefill form from user profile
+  // Prefill form from user profile with safe fallback
   const [formData, setFormData] = useState({
-    billing_name: user?.user_metadata?.full_name || "",
+    billing_name: user?.user_metadata?.full_name || (user?.email ? user.email.split("@")[0] : ""),
     billing_email: user?.email || "",
     billing_phone: "",
   });
@@ -75,7 +76,7 @@ const Checkout = () => {
 
     if (savedFormData) {
       try {
-        setFormData(JSON.parse(savedFormData));
+        setFormData(prev => ({ ...prev, ...JSON.parse(savedFormData) }));
       } catch (e) {}
     }
     if (savedGameIds) {
@@ -98,17 +99,12 @@ const Checkout = () => {
           const orderStatus = res.data.status?.toLowerCase();
           if (orderStatus === "pending") {
             setStep(2);
-          } else if (orderStatus === "submitted") {
+          } else if (orderStatus === "submitted" || orderStatus === "paid" || orderStatus === "processing") {
             setStep(3);
-          } else if (orderStatus === "paid" || orderStatus === "completed" || orderStatus === "delivered") {
-            // Already paid/completed, go straight to success
-            navigate("/success", { state: { orderId: savedOrderId } });
-          } else {
-            setStep(1);
           }
-        } catch (error) {
-          console.error("Failed to restore checkout order:", error);
-          // If the order can't be fetched, reset
+        } catch (err) {
+          console.error("Order recovery error:", err);
+          // If 404 or expired, reset checkout
           sessionStorage.removeItem("cg39_checkout_step");
           sessionStorage.removeItem("cg39_checkout_order_id");
           setStep(1);
@@ -121,14 +117,14 @@ const Checkout = () => {
         fetchOrderDetails();
       }
     }
-  }, [accessToken, navigate]);
+  }, [accessToken]);
 
-  // Sync profile metadata if it loads late
+  // Keep form in sync when user data loads asynchronously
   useEffect(() => {
     if (user) {
-      setFormData((prev) => ({
+      setFormData(prev => ({
         ...prev,
-        billing_name: prev.billing_name || user.user_metadata?.full_name || "",
+        billing_name: prev.billing_name || user.user_metadata?.full_name || (user.email ? user.email.split("@")[0] : ""),
         billing_email: prev.billing_email || user.email || "",
       }));
     }
@@ -173,6 +169,19 @@ const Checkout = () => {
       return;
     }
 
+    const nameToSubmit = formData.billing_name?.trim() || user?.user_metadata?.full_name || (user?.email ? user.email.split("@")[0] : "Customer");
+    const emailToSubmit = formData.billing_email?.trim() || user?.email || "";
+
+    if (!nameToSubmit || nameToSubmit.length < 2) {
+      toast.error("Please enter your Full Name");
+      return;
+    }
+
+    if (!emailToSubmit || !emailToSubmit.includes("@")) {
+      toast.error("Please enter a valid Email address");
+      return;
+    }
+
     if (!formData.billing_phone || formData.billing_phone.trim().length < 8) {
       toast.error("Please enter a valid Phone/WhatsApp number");
       return;
@@ -185,15 +194,34 @@ const Checkout = () => {
       setLoading(true);
       setOrderCreating(true); // ← show truck loader
 
-      const items = cart.map((item) => ({
-        game_id: item.games?.id,
-        quantity: item.quantity,
-      }));
+      const items = cart
+        .map((item) => ({
+          game_id: item.games?.id || item.game_id || item.id,
+          quantity: Number(item.quantity) || 1,
+        }))
+        .filter((item) => Boolean(item.game_id));
+
+      if (items.length === 0) {
+        toast.error("Your cart items are missing valid game information. Please refresh your cart.");
+        return;
+      }
 
       // Cache game IDs to selectively remove later
-      const gameIds = cart.map((item) => item.games?.id).filter(Boolean);
+      const gameIds = items.map((item) => item.game_id).filter(Boolean);
       setPurchasedGameIds(gameIds);
       sessionStorage.setItem("cg39_checkout_game_ids", JSON.stringify(gameIds));
+
+      console.log("ORDER CREATION INITIATED", {
+        userId: user?.id,
+        userEmail: user?.email,
+        cartCount: cart.length,
+        itemsToSubmit: items,
+        formData: {
+          billing_name: formData.billing_name,
+          billing_email: formData.billing_email,
+          billing_phone: formData.billing_phone,
+        }
+      });
 
       // Run API call + 5-second minimum delay in parallel
       const [res] = await Promise.all([
@@ -214,6 +242,13 @@ const Checkout = () => {
       ]);
 
       const createdOrder = res.data;
+      console.log("ORDER CREATION SUCCESSFUL", {
+        orderId: createdOrder.id,
+        total: createdOrder.total_price,
+        status: createdOrder.status,
+        itemCount: createdOrder.order_items?.length
+      });
+
       setOrderId(createdOrder.id);
       setServerOrder(createdOrder);
 
@@ -228,7 +263,13 @@ const Checkout = () => {
       setStep(2);
       toast.success("Order created! Proceed to UPI payment.");
     } catch (error) {
-      const errMsg = error.response?.data?.error || "Failed to initiate order";
+      console.error("ORDER CREATION DEBUG FAILURE", {
+        userId: user?.id,
+        apiStatus: error.response?.status,
+        response: error.response?.data,
+        error: error.message
+      });
+      const errMsg = error.response?.data?.error || error.message || "Failed to initiate order";
       toast.error(errMsg);
     } finally {
       setLoading(false);
@@ -262,22 +303,18 @@ const Checkout = () => {
 
       toast.success("Payment submitted successfully! Support notified.");
       
-      // WhatsApp notification integration
-      const gameList = (serverOrder?.order_items || cart)
-        .map((item) => `• ${item.games?.title || "Game"} x${item.quantity}`)
-        .join("\n");
-      
-      const whatsappMsg = `Hi CG39 support, I have submitted my payment.
-Order ID: #${orderId}
-Transaction ID: ${transactionId.trim()}
-Amount: ₹${serverOrder?.total_price || cartSubtotal}
-Items:
-${gameList}`;
+      // WhatsApp notification with complete order details
+      const orderPayload = res.data || serverOrder || {
+        id: orderId,
+        total_price: payableAmount,
+        transaction_id: transactionId.trim(),
+        billing_name: formData.billing_name,
+        billing_email: formData.billing_email,
+        billing_phone: formData.billing_phone,
+      };
 
-      window.open(
-        `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(whatsappMsg)}`,
-        "_blank"
-      );
+      const waUrl = getWhatsAppOrderUrl(orderPayload, cart);
+      window.open(waUrl, "_blank");
     } catch (error) {
       const errMsg = error.response?.data?.error || "Failed to submit transaction details";
       toast.error(errMsg);
@@ -853,8 +890,15 @@ ${gameList}`;
               </button>
               <button
                 onClick={() => {
-                  const message = `Hi support, checking status of my payment verification for Order ID #${orderId}`;
-                  window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`, "_blank");
+                  const orderPayload = serverOrder || {
+                    id: orderId,
+                    total_price: payableAmount,
+                    transaction_id: transactionId.trim(),
+                    billing_name: formData.billing_name,
+                    billing_email: formData.billing_email,
+                    billing_phone: formData.billing_phone,
+                  };
+                  window.open(getWhatsAppOrderUrl(orderPayload, cart), "_blank");
                 }}
                 className="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded-xl py-4 font-bold uppercase text-xs tracking-wider transition min-h-[48px] flex items-center justify-center gap-2 active:scale-[0.98] border-0"
                 aria-label="Contact support on WhatsApp"

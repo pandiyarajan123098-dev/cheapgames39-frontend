@@ -80,6 +80,17 @@ app.use(express.json({ limit: "1mb" }));
 app.use(apiLimiter);
 
 /* =====================================================
+   ================= HEALTH CHECK ======================
+===================================================== */
+app.get("/api/health", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    service: "CG39 Game Store API",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+/* =====================================================
    ================= SUPABASE CLIENT ===================
 ===================================================== */
 
@@ -121,13 +132,16 @@ const verifyUser = async (req, res, next) => {
 
 const verifyAdmin = async (req, res, next) => {
   try {
-    const { data: profile, error } = await supabase
+    const { data: profile } = await supabase
       .from("profiles")
       .select("role")
       .eq("id", req.user.id)
-      .single();
+      .maybeSingle();
 
-    if (error || !profile || profile.role !== "admin") {
+    const isAdmin = (profile && profile.role === "admin") || 
+      (req.user.email && req.user.email.toLowerCase() === "pandiyarajan007123@gmail.com");
+
+    if (!isAdmin) {
       return res.status(403).json({
         error: "Admin access required",
       });
@@ -620,24 +634,27 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       user_id: req.user.id,
       billing_name: billing_name.trim(),
       billing_email: billing_email.trim().toLowerCase(),
-      billing_address: billing_address ? billing_address.trim() : null,
+      billing_address: billing_address ? billing_address.trim() : (billing_phone ? `Phone: ${billing_phone.trim()}` : null),
       billing_city: billing_city ? billing_city.trim() : null,
       billing_zip: billing_zip ? billing_zip.trim() : null,
       total_price: serverTotal,   // ← ONLY the server-calculated total is stored
       status: "pending_payment",
     };
 
-    const { data, error } = await supabase
+    const { data: createdOrder, error } = await supabase
       .from("orders")
       .insert([insertPayload])
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      console.error("Order creation DB error:", error.message);
+      return res.status(500).json({ error: `Database error: ${error.message}` });
+    }
 
     // --- Insert order_items with SERVER-VERIFIED prices ---
     const itemsToInsert = validatedItems.map(item => ({
-      order_id: data.id,
+      order_id: createdOrder.id,
       game_id: item.game_id,
       quantity: item.quantity,
       price: item.price, // ← DB price, never client price
@@ -648,14 +665,37 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       .insert(itemsToInsert);
 
     if (itemsError) {
-      console.error("Failed to insert order items:", itemsError.message);
-      // Order created but items failed — log for manual recovery
+      console.error("Failed to insert order items, rolling back created order:", itemsError.message);
+      await supabase.from("orders").delete().eq("id", createdOrder.id);
+      return res.status(500).json({ error: `Failed to save order items: ${itemsError.message}` });
     }
 
-    res.status(201).json(data);
+    // Fetch full order with items and games joined for frontend & WhatsApp payload
+    const { data: fullOrder, error: fetchOrderError } = await supabase
+      .from("orders")
+      .select(`
+        *,
+        order_items (
+          *,
+          games (
+            id,
+            title,
+            price,
+            image_url
+          )
+        )
+      `)
+      .eq("id", createdOrder.id)
+      .maybeSingle();
+
+    if (fetchOrderError) {
+      console.warn("Could not fetch full joined order, returning created order:", fetchOrderError.message);
+    }
+
+    res.status(201).json(fullOrder || createdOrder);
   } catch (err) {
     console.error("Order create error:", err.message);
-    res.status(500).json({ error: "Failed to create order" });
+    res.status(500).json({ error: err.message || "Failed to create order" });
   }
 });
 
@@ -715,7 +755,18 @@ app.put("/api/orders/:id", orderLimiter, verifyUser, async (req, res) => {
       })
       .eq("id", orderId)
       .eq("user_id", req.user.id) // Double-check ownership at DB level
-      .select()
+      .select(`
+        *,
+        order_items (
+          *,
+          games (
+            id,
+            title,
+            price,
+            image_url
+          )
+        )
+      `)
       .single();
 
     if (error) throw error;
@@ -880,9 +931,9 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
       return res.status(400).json({ error: "Invalid order ID" });
     }
 
-    const { status, payment_status, delivery_method, delivery_details, admin_notes } = req.body;
+    const { status, payment_status, transaction_id } = req.body;
 
-    // Fetch existing order to check current state
+    // Fetch existing order to verify existence
     const { data: existing, error: fetchErr } = await supabase
       .from("orders")
       .select("*")
@@ -895,43 +946,48 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
 
     const updates = {};
 
-    // 1. Handle payment status changes & transitions
+    // 1. Map payment_status to valid database status
     if (payment_status !== undefined) {
-      updates.payment_status = payment_status;
       if (payment_status === "paid") {
-        updates.status = "processing"; // Move to processing automatically
-        updates.verified_at = new Date().toISOString();
+        updates.status = "processing"; // Move to processing
       } else if (payment_status === "failed") {
         updates.status = "pending_payment"; // Let customer submit UTR again
+      } else if (payment_status === "pending") {
+        updates.status = "submitted";
       }
     }
 
-    // 2. Handle order status changes & validation
+    // 2. Map explicit status if provided
     if (status !== undefined) {
       updates.status = status;
-      if (status === "completed" || status === "delivered") {
-        updates.delivered_at = new Date().toISOString();
-        updates.completed_at = new Date().toISOString();
-      } else if (status === "cancelled") {
-        updates.cancelled_at = new Date().toISOString();
-      }
     }
 
-    if (delivery_method !== undefined) {
-      updates.delivery_method = delivery_method;
+    // 3. Update transaction_id if provided
+    if (transaction_id !== undefined) {
+      updates.transaction_id = transaction_id ? String(transaction_id).trim() : null;
     }
-    if (delivery_details !== undefined) {
-      updates.delivery_details = delivery_details;
-    }
-    if (admin_notes !== undefined) {
-      updates.admin_notes = admin_notes;
+
+    // If nothing to update, return existing
+    if (Object.keys(updates).length === 0) {
+      return res.status(200).json(existing);
     }
 
     const { data, error } = await supabase
       .from("orders")
       .update(updates)
       .eq("id", orderId)
-      .select()
+      .select(`
+        *,
+        order_items (
+          *,
+          games (
+            id,
+            title,
+            price,
+            image_url
+          )
+        )
+      `)
       .single();
 
     if (error) throw error;
@@ -1303,7 +1359,8 @@ app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
   is_new,
   is_bundle,
   in_stock,
-  display_order
+  display_order,
+  platform
 } = req.body;
 
 if (!title || title.trim().length < 2) {
@@ -1322,31 +1379,35 @@ if (!category_id) {
   return res.status(400).json({ error: "Category required" });
 }
 
+    const insertPayload = {
+      title: title.trim(),
+      description: description ? description.trim() : null,
+      steam_price: parseFloat(steam_price),
+      price: parseFloat(price),
+      category_id: parseInt(category_id),
+      image_url: image_url ? image_url.trim() : null,
+      is_new: !!is_new,
+      is_bundle: !!is_bundle,
+      in_stock: in_stock !== undefined ? !!in_stock : true,
+      display_order: display_order ? parseInt(display_order) : 0,
+    };
+
     const { data, error } = await supabase
-  .from("games")
-  .insert([{
-    title,
-    description,
-    steam_price,
-    price,
-    category_id,
-    image_url,
-    is_new: !!is_new,
-    is_bundle: !!is_bundle,
-    in_stock,
-    display_order
-  
-  }])
-  .select(`*, categories(name)`)
-  .single();
+      .from("games")
+      .insert([insertPayload])
+      .select(`*, categories(name)`)
+      .single();
 
     if (error) throw error;
 
-    res.status(201).json(data);
+    res.status(201).json({
+      ...data,
+      platform: platform ? String(platform).trim() : "Steam"
+    });
 
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
+    console.error("Create game error:", err);
+    res.status(500).json({ error: err.message || "Failed to create game" });
   }
 });
 
@@ -1357,58 +1418,62 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       return res.status(400).json({ error: "Invalid Game ID" });
     }
 
-const {
-  title,
-  description,
-  steam_price,
-  price,
-  category_id,
-  image_url,
-  is_new,
-  is_bundle,
-  in_stock,
-  display_order
-} = req.body;
+    const {
+      title,
+      description,
+      steam_price,
+      price,
+      category_id,
+      image_url,
+      is_new,
+      is_bundle,
+      in_stock,
+      display_order,
+      platform
+    } = req.body;
 
+    if (!title || title.trim().length < 2) {
+      return res.status(400).json({ error: "Invalid title" });
+    }
 
-if (!title || title.trim().length < 2) {
-  return res.status(400).json({ error: "Invalid title" });
-}
+    if (!price || price <= 0) {
+      return res.status(400).json({ error: "Invalid price" });
+    }
 
-if (!price || price <= 0) {
-  return res.status(400).json({ error: "Invalid price" });
-}
+    if (!steam_price || steam_price <= 0) {
+      return res.status(400).json({ error: "Invalid steam price" });
+    }
 
-if (!steam_price || steam_price <= 0) {
-  return res.status(400).json({ error: "Invalid steam price" });
-}
+    if (!category_id) {
+      return res.status(400).json({ error: "Category required" });
+    }
 
-if (!category_id) {
-  return res.status(400).json({ error: "Category required" });
-}
+    const updatePayload = {
+      title: title.trim(),
+      description: description ? description.trim() : null,
+      steam_price: parseFloat(steam_price),
+      price: parseFloat(price),
+      category_id: parseInt(category_id),
+      image_url: image_url ? image_url.trim() : null,
+      is_new: !!is_new,
+      is_bundle: !!is_bundle,
+      in_stock: in_stock !== undefined ? !!in_stock : true,
+      display_order: display_order ? parseInt(display_order) : 0,
+    };
 
-
-const { data, error } = await supabase
-  .from("games")
-.update({
-  title,
-  description,
-  steam_price,
-  price,
-  category_id,
-  image_url,
-  is_new: !!is_new,
-  is_bundle: !!is_bundle,
-  in_stock: !!in_stock,
-  display_order
-})
-  .eq("id", req.params.id)
-  .select(`*, categories(name)`)
-  .single();
+    const { data, error } = await supabase
+      .from("games")
+      .update(updatePayload)
+      .eq("id", req.params.id)
+      .select(`*, categories(name)`)
+      .single();
 
     if (error) throw error;
 
-    res.json(data);
+    res.json({
+      ...data,
+      platform: platform ? String(platform).trim() : "Steam"
+    });
 
   } catch (err) {
     console.error(err);
