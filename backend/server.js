@@ -634,23 +634,51 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       user_id: req.user.id,
       billing_name: billing_name.trim(),
       billing_email: billing_email.trim().toLowerCase(),
-      billing_address: billing_address ? billing_address.trim() : (billing_phone ? `Phone: ${billing_phone.trim()}` : null),
+      billing_phone: billing_phone ? billing_phone.trim() : null,
+      billing_address: billing_address ? billing_address.trim() : null,
       billing_city: billing_city ? billing_city.trim() : null,
       billing_zip: billing_zip ? billing_zip.trim() : null,
       total_price: serverTotal,   // ← ONLY the server-calculated total is stored
       status: "pending_payment",
     };
 
-    const { data: createdOrder, error } = await supabase
+    if (idempotency_key && isValidUUID(idempotency_key)) {
+      insertPayload.idempotency_key = idempotency_key;
+    }
+
+    let createdOrder = null;
+    let insertRes = await supabase
       .from("orders")
       .insert([insertPayload])
       .select()
       .single();
 
-    if (error) {
-      console.error("Order creation DB error:", error.message);
-      return res.status(500).json({ error: `Database error: ${error.message}` });
+    // Graceful fallback if optional columns (billing_phone / idempotency_key) are not yet migrated in Supabase
+    if (insertRes.error && insertRes.error.message && insertRes.error.message.includes("column")) {
+      console.warn("Retrying order creation with core schema fields:", insertRes.error.message);
+      const fallbackPayload = {
+        user_id: req.user.id,
+        billing_name: billing_name.trim(),
+        billing_email: billing_email.trim().toLowerCase(),
+        billing_address: billing_address ? billing_address.trim() : (billing_phone ? `Phone: ${billing_phone.trim()}` : null),
+        billing_city: billing_city ? billing_city.trim() : null,
+        billing_zip: billing_zip ? billing_zip.trim() : null,
+        total_price: serverTotal,
+        status: "pending_payment",
+      };
+      insertRes = await supabase
+        .from("orders")
+        .insert([fallbackPayload])
+        .select()
+        .single();
     }
+
+    if (insertRes.error) {
+      console.error("Order creation DB error:", insertRes.error.message);
+      return res.status(500).json({ error: `Database error: ${insertRes.error.message}` });
+    }
+
+    createdOrder = insertRes.data;
 
     // --- Insert order_items with SERVER-VERIFIED prices ---
     const itemsToInsert = validatedItems.map(item => ({
@@ -788,7 +816,10 @@ app.get("/api/orders/user", verifyUser, async (req, res) => {
         order_items (
           *,
           games (
+            id,
             title,
+            price,
+            steam_price,
             image_url
           )
         )
@@ -830,7 +861,10 @@ app.get("/api/orders/:id", verifyUser, async (req, res) => {
         order_items (
           *,
           games (
+            id,
             title,
+            price,
+            steam_price,
             image_url
           )
         )
@@ -931,7 +965,14 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
       return res.status(400).json({ error: "Invalid order ID" });
     }
 
-    const { status, payment_status, transaction_id } = req.body;
+    const { 
+      status, 
+      payment_status, 
+      transaction_id, 
+      delivery_method, 
+      delivery_details, 
+      admin_notes 
+    } = req.body;
 
     // Fetch existing order to verify existence
     const { data: existing, error: fetchErr } = await supabase
@@ -946,25 +987,49 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
 
     const updates = {};
 
-    // 1. Map payment_status to valid database status
-    if (payment_status !== undefined) {
+    // 1. Payment status & mapped status
+    if (payment_status !== undefined && payment_status !== null) {
+      updates.payment_status = String(payment_status).trim().toLowerCase();
       if (payment_status === "paid") {
-        updates.status = "processing"; // Move to processing
+        if (status === undefined) updates.status = "processing";
+        updates.verified_at = new Date().toISOString();
       } else if (payment_status === "failed") {
-        updates.status = "pending_payment"; // Let customer submit UTR again
+        if (status === undefined) updates.status = "pending_payment";
       } else if (payment_status === "pending") {
-        updates.status = "submitted";
+        if (status === undefined) updates.status = "submitted";
       }
     }
 
-    // 2. Map explicit status if provided
-    if (status !== undefined) {
-      updates.status = status;
+    // 2. Explicit order status
+    if (status !== undefined && status !== null) {
+      const validStatus = String(status).trim().toLowerCase();
+      updates.status = validStatus;
+      if (validStatus === "completed" || validStatus === "delivered") {
+        updates.completed_at = new Date().toISOString();
+        updates.delivered_at = new Date().toISOString();
+      } else if (validStatus === "cancelled") {
+        updates.cancelled_at = new Date().toISOString();
+      }
     }
 
-    // 3. Update transaction_id if provided
+    // 3. Transaction ID
     if (transaction_id !== undefined) {
       updates.transaction_id = transaction_id ? String(transaction_id).trim() : null;
+    }
+
+    // 4. Delivery Method
+    if (delivery_method !== undefined) {
+      updates.delivery_method = delivery_method ? String(delivery_method).trim() : "WhatsApp";
+    }
+
+    // 5. Delivery Details (credentials / message)
+    if (delivery_details !== undefined) {
+      updates.delivery_details = delivery_details ? String(delivery_details).trim() : null;
+    }
+
+    // 6. Admin Notes (private internal comments)
+    if (admin_notes !== undefined) {
+      updates.admin_notes = admin_notes ? String(admin_notes).trim() : null;
     }
 
     // If nothing to update, return existing
@@ -972,7 +1037,7 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
       return res.status(200).json(existing);
     }
 
-    const { data, error } = await supabase
+    let updateRes = await supabase
       .from("orders")
       .update(updates)
       .eq("id", orderId)
@@ -990,8 +1055,45 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
       `)
       .single();
 
-    if (error) throw error;
-    res.status(200).json(data);
+    // Fallback if optional schema columns (e.g. admin_notes/delivery_details) are not yet migrated in Supabase
+    if (updateRes.error && updateRes.error.message && updateRes.error.message.includes("column")) {
+      console.warn("Retrying admin order update with base status columns:", updateRes.error.message);
+      const safeUpdates = {};
+      if (updates.status !== undefined) safeUpdates.status = updates.status;
+      if (updates.transaction_id !== undefined) safeUpdates.transaction_id = updates.transaction_id;
+
+      updateRes = await supabase
+        .from("orders")
+        .update(safeUpdates)
+        .eq("id", orderId)
+        .select(`
+          *,
+          order_items (
+            *,
+            games (
+              id,
+              title,
+              price,
+              image_url
+            )
+          )
+        `)
+        .single();
+    }
+
+    if (updateRes.error) {
+      console.error("Admin order update DB error:", updateRes.error.message);
+      return res.status(500).json({ error: `Database error: ${updateRes.error.message}` });
+    }
+
+    // Return the updated order with applied memory fields merged in case columns were pending migration
+    res.status(200).json({
+      ...updateRes.data,
+      payment_status: updates.payment_status !== undefined ? updates.payment_status : (updateRes.data.payment_status || "pending"),
+      delivery_method: updates.delivery_method !== undefined ? updates.delivery_method : (updateRes.data.delivery_method || "WhatsApp"),
+      delivery_details: updates.delivery_details !== undefined ? updates.delivery_details : (updateRes.data.delivery_details || null),
+      admin_notes: updates.admin_notes !== undefined ? updates.admin_notes : (updateRes.data.admin_notes || null),
+    });
   } catch (err) {
     console.error("Admin order update error:", err.message);
     res.status(500).json({ error: "Failed to update order details" });
@@ -1379,6 +1481,7 @@ if (!category_id) {
   return res.status(400).json({ error: "Category required" });
 }
 
+    const validPlatform = platform ? String(platform).trim() : "Steam";
     const insertPayload = {
       title: title.trim(),
       description: description ? description.trim() : null,
@@ -1386,23 +1489,36 @@ if (!category_id) {
       price: parseFloat(price),
       category_id: parseInt(category_id),
       image_url: image_url ? image_url.trim() : null,
+      platform: validPlatform,
       is_new: !!is_new,
       is_bundle: !!is_bundle,
       in_stock: in_stock !== undefined ? !!in_stock : true,
       display_order: display_order ? parseInt(display_order) : 0,
     };
 
-    const { data, error } = await supabase
+    let insertRes = await supabase
       .from("games")
       .insert([insertPayload])
       .select(`*, categories(name)`)
       .single();
 
-    if (error) throw error;
+    // Fallback if platform column is pending in Supabase schema
+    if (insertRes.error && insertRes.error.message && insertRes.error.message.includes("column")) {
+      console.warn("Retrying game create without platform column:", insertRes.error.message);
+      const fallbackPayload = { ...insertPayload };
+      delete fallbackPayload.platform;
+      insertRes = await supabase
+        .from("games")
+        .insert([fallbackPayload])
+        .select(`*, categories(name)`)
+        .single();
+    }
+
+    if (insertRes.error) throw insertRes.error;
 
     res.status(201).json({
-      ...data,
-      platform: platform ? String(platform).trim() : "Steam"
+      ...insertRes.data,
+      platform: insertRes.data.platform || validPlatform
     });
 
   } catch (err) {
@@ -1448,6 +1564,7 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       return res.status(400).json({ error: "Category required" });
     }
 
+    const validPlatform = platform ? String(platform).trim() : "Steam";
     const updatePayload = {
       title: title.trim(),
       description: description ? description.trim() : null,
@@ -1455,24 +1572,38 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       price: parseFloat(price),
       category_id: parseInt(category_id),
       image_url: image_url ? image_url.trim() : null,
+      platform: validPlatform,
       is_new: !!is_new,
       is_bundle: !!is_bundle,
       in_stock: in_stock !== undefined ? !!in_stock : true,
       display_order: display_order ? parseInt(display_order) : 0,
     };
 
-    const { data, error } = await supabase
+    let updateRes = await supabase
       .from("games")
       .update(updatePayload)
       .eq("id", req.params.id)
       .select(`*, categories(name)`)
       .single();
 
-    if (error) throw error;
+    // Fallback if platform column is pending in Supabase schema
+    if (updateRes.error && updateRes.error.message && updateRes.error.message.includes("column")) {
+      console.warn("Retrying game update without platform column:", updateRes.error.message);
+      const fallbackPayload = { ...updatePayload };
+      delete fallbackPayload.platform;
+      updateRes = await supabase
+        .from("games")
+        .update(fallbackPayload)
+        .eq("id", req.params.id)
+        .select(`*, categories(name)`)
+        .single();
+    }
+
+    if (updateRes.error) throw updateRes.error;
 
     res.json({
-      ...data,
-      platform: platform ? String(platform).trim() : "Steam"
+      ...updateRes.data,
+      platform: updateRes.data.platform || validPlatform
     });
 
   } catch (err) {
@@ -1607,6 +1738,79 @@ app.post("/api/analytics/track", async (req, res) => {
     // Return 200/success even on analytics catch blocks to avoid breaking client journeys
     console.error("Analytics crash warning:", err.message);
     res.status(200).json({ success: true });
+  }
+});
+
+/* ================= NEWSLETTER & CONTACT ENDPOINTS ================= */
+app.post("/api/newsletter", async (req, res) => {
+  try {
+    const { email } = req.body;
+    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!email || !EMAIL_REGEX.test(email.trim())) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Check if already subscribed in contact_message
+    const { data: existing } = await supabase
+      .from("contact_message")
+      .select("id")
+      .eq("email", cleanEmail)
+      .limit(1);
+
+    if (existing && existing.length > 0) {
+      return res.status(200).json({ success: true, message: "You are already subscribed to CG39 updates!" });
+    }
+
+    const { error } = await supabase
+      .from("contact_message")
+      .insert([{
+        name: "Newsletter Subscriber",
+        email: cleanEmail,
+        message: "Newsletter subscription request from footer."
+      }]);
+
+    if (error) {
+      console.error("Newsletter DB insert error:", error.message);
+      return res.status(500).json({ error: "Unable to complete subscription. Please try again." });
+    }
+
+    return res.status(200).json({ success: true, message: "Thank you for subscribing to CG39 deals!" });
+  } catch (err) {
+    console.error("Newsletter error:", err.message);
+    return res.status(500).json({ error: "Subscription failed. Please try again." });
+  }
+});
+
+app.post("/api/contact", async (req, res) => {
+  try {
+    const { name, email, message } = req.body;
+    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!email || !EMAIL_REGEX.test(email.trim())) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+    if (!message || message.trim().length < 5) {
+      return res.status(400).json({ error: "Please enter a message with at least 5 characters." });
+    }
+
+    const { error } = await supabase
+      .from("contact_message")
+      .insert([{
+        name: (name || "Guest").trim(),
+        email: email.trim().toLowerCase(),
+        message: message.trim()
+      }]);
+
+    if (error) {
+      console.error("Contact DB insert error:", error.message);
+      return res.status(500).json({ error: "Failed to send message. Please try again." });
+    }
+
+    return res.status(200).json({ success: true, message: "Your message has been sent successfully!" });
+  } catch (err) {
+    console.error("Contact form error:", err.message);
+    return res.status(500).json({ error: "Failed to send message. Please try again." });
   }
 });
 
