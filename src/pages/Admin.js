@@ -161,6 +161,8 @@ const Admin = () => {
     features: ['']
   });
 
+  const [uploadingImage, setUploadingImage] = useState(false);
+
   // Orders Log Search & Filters
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState("ALL");
@@ -245,7 +247,7 @@ const Admin = () => {
   const fetchGames = async () => {
     try {
       setLoadingGames(true);
-      const res = await axios.get(`${API}/games`);
+      const res = await axios.get(`${API}/games?include_banners=true`);
       setGames(res.data || []);
     } catch (err) {
       console.error("Games fetch error:", err);
@@ -259,7 +261,32 @@ const Admin = () => {
     try {
       setLoadingCategories(true);
       const res = await axios.get(`${API}/categories`);
-      setCategories(res.data || []);
+      const cats = res.data || [];
+      setCategories(cats);
+
+      // Automatically seed banner categories if missing
+      const bannersCat = cats.find(c => c.name.toLowerCase() === "banners");
+      const promoCat = cats.find(c => c.name.toLowerCase() === "promo banners");
+      
+      if (accessToken && (!bannersCat || !promoCat)) {
+        let updated = false;
+        if (!bannersCat) {
+          await axios.post(`${API}/admin/categories`, { name: "Banners" }, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          updated = true;
+        }
+        if (!promoCat) {
+          await axios.post(`${API}/admin/categories`, { name: "Promo Banners" }, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          updated = true;
+        }
+        if (updated) {
+          const refreshed = await axios.get(`${API}/categories`);
+          setCategories(refreshed.data || []);
+        }
+      }
     } catch (err) {
       console.error("Categories fetch error:", err);
     } finally {
@@ -444,15 +471,58 @@ const Admin = () => {
     }
   };
 
+  const handleImageUpload = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("File exceeds 5MB size limit.");
+      return;
+    }
+
+    setUploadingImage(true);
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = async () => {
+      try {
+        const base64Data = reader.result;
+        const res = await axios.post(`${API}/admin/upload`, {
+          base64Data,
+          fileName: file.name
+        }, {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        
+        if (res.data && res.data.url) {
+          setGameFormData(prev => ({ ...prev, image_url: res.data.url }));
+          toast.success("Image uploaded successfully!");
+        } else {
+          toast.error("Upload failed. Unexpected response.");
+        }
+      } catch (err) {
+        console.error("Image upload error:", err);
+        const errMsg = err.response?.data?.error || "Image upload failed.";
+        toast.error(errMsg);
+      } finally {
+        setUploadingImage(false);
+      }
+    };
+    reader.onerror = () => {
+      toast.error("Failed to read image file.");
+      setUploadingImage(false);
+    };
+  };
+
   /* ================= GAMES CRUD ================= */
   const handleOpenAddGame = () => {
     setEditingGame(null);
+    const firstRegularCat = categories.find(c => c.name.toLowerCase() !== "banners" && c.name.toLowerCase() !== "promo banners");
     setGameFormData({
       title: '',
       description: '',
       steam_price: '',
       price: '',
-      category_id: categories[0]?.id?.toString() || '',
+      category_id: firstRegularCat?.id?.toString() || '',
       platform: 'Steam',
       image_url: '',
       is_new: false,
@@ -513,19 +583,28 @@ const Admin = () => {
 
   const handleSubmitGame = async (e) => {
     e.preventDefault();
-    if (!gameFormData.title.trim() || !gameFormData.price || !gameFormData.category_id) {
+
+    const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
+    const isBannerCategory = selectedCat && (
+      selectedCat.name.toLowerCase() === "banners" || 
+      selectedCat.name.toLowerCase() === "promo banners"
+    );
+
+    const finalPriceVal = isBannerCategory ? "0" : gameFormData.price;
+
+    if (!gameFormData.title.trim() || !finalPriceVal || !gameFormData.category_id) {
       toast.error("Please fill in all required fields");
       return;
     }
     
-    if (gameFormData.is_structured && !gameFormData.overview.trim()) {
+    if (!isBannerCategory && gameFormData.is_structured && !gameFormData.overview.trim()) {
       toast.error("Overview is required for structured descriptions");
       return;
     }
 
     try {
       let finalDescription = gameFormData.description.trim();
-      if (gameFormData.is_structured) {
+      if (!isBannerCategory && gameFormData.is_structured) {
         const cleanedFeatures = gameFormData.features
           .map(f => f.trim())
           .filter(f => f.length > 0);
@@ -542,14 +621,14 @@ const Admin = () => {
       const payload = {
         title: gameFormData.title.trim(),
         description: finalDescription,
-        steam_price: gameFormData.steam_price ? parseFloat(gameFormData.steam_price) : null,
-        price: parseFloat(gameFormData.price),
-        category_id: parseInt(gameFormData.category_id),
-        platform: gameFormData.platform || 'Steam',
+        steam_price: !isBannerCategory && gameFormData.steam_price ? parseFloat(gameFormData.steam_price) : null,
+        price: parseFloat(finalPriceVal),
+        category_id: gameFormData.category_id,
+        platform: isBannerCategory ? 'Steam' : (gameFormData.platform || 'Steam'),
         image_url: gameFormData.image_url.trim(),
-        is_new: gameFormData.is_new,
-        is_bundle: gameFormData.is_bundle,
-        in_stock: gameFormData.in_stock,
+        is_new: isBannerCategory ? false : gameFormData.is_new,
+        is_bundle: isBannerCategory ? false : gameFormData.is_bundle,
+        in_stock: isBannerCategory ? true : gameFormData.in_stock,
         display_order: gameFormData.display_order ? parseInt(gameFormData.display_order) : 0,
       };
 
@@ -557,14 +636,14 @@ const Admin = () => {
         await axios.put(`${API}/games/${editingGame.id}`, payload, {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
-        toast.success("Game updated successfully");
-        logActivity("Updated Game", payload.title, "success");
+        toast.success("Saved successfully");
+        logActivity("Updated Item", payload.title, "success");
       } else {
         await axios.post(`${API}/games`, payload, {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
-        toast.success("Game created successfully");
-        logActivity("Created Game", payload.title, "success");
+        toast.success("Created successfully");
+        logActivity("Created Item", payload.title, "success");
       }
       setShowGameModal(false);
       setEditingGame(null);
@@ -572,7 +651,7 @@ const Admin = () => {
       fetchStats();
     } catch (err) {
       console.error(err);
-      toast.error(err.response?.data?.error || "Failed to save game parameters");
+      toast.error(err.response?.data?.error || "Failed to save parameters");
     }
   };
 
@@ -840,6 +919,7 @@ const Admin = () => {
   const sidebarItemsStore = [
     { id: "dashboard", label: "Dashboard", icon: <SquaresFour className="w-5 h-5" /> },
     { id: "products", label: "Games", icon: <GameController className="w-5 h-5" /> },
+    { id: "banners", label: "Banners", icon: <Monitor className="w-5 h-5" /> },
     { id: "orders", label: "Orders", icon: <Package className="w-5 h-5" /> },
     { id: "reviews", label: "Reviews", icon: <Star className="w-5 h-5" /> },
     { id: "users", label: "Customers", icon: <Users className="w-5 h-5" /> },
@@ -2409,6 +2489,132 @@ const Admin = () => {
             </div>
           )}
 
+          {/* 14. HOMEPAGE BANNERS */}
+          {activeTab === "banners" && (
+            <div className="space-y-6 animate-fade-in text-left">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
+                <div>
+                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Homepage Banners</h1>
+                  <p className="text-xs text-zinc-500 mt-1">Manage homepage carousel slides and promo cards.</p>
+                </div>
+                <button
+                  onClick={() => {
+                    const bannersCat = categories.find(c => c.name.toLowerCase() === "banners");
+                    setEditingGame(null);
+                    setGameFormData({
+                      title: '',
+                      description: '',
+                      steam_price: '',
+                      price: '0',
+                      category_id: bannersCat?.id?.toString() || '',
+                      platform: 'Steam',
+                      image_url: '',
+                      is_new: false,
+                      is_bundle: false,
+                      in_stock: true,
+                      display_order: '1',
+                      is_structured: false,
+                      overview: '',
+                      story: '',
+                      gameplay: '',
+                      features: ['']
+                    });
+                    setShowGameModal(true);
+                  }}
+                  className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-lg text-xs font-black uppercase tracking-wider transition-transform hover:scale-102 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" /> Add Banner
+                </button>
+              </div>
+
+              {/* Data Table */}
+              <div className="bg-white border border-[#E5E5E5] rounded-xl overflow-hidden shadow-xs">
+                {loadingGames ? (
+                  <div className="py-20 flex justify-center items-center">
+                    <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
+                  </div>
+                ) : (() => {
+                  const bannerGames = games.filter(g => 
+                    g.categories?.name?.toLowerCase() === "banners" || 
+                    g.categories?.name?.toLowerCase() === "promo banners"
+                  );
+
+                  if (bannerGames.length === 0) {
+                    return (
+                      <div className="py-20 text-center select-none text-zinc-400 text-xs">
+                        No custom homepage banners or promo cards uploaded yet.
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                        <thead>
+                          <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
+                            <th className="py-3.5 px-6">Image</th>
+                            <th className="py-3.5 px-6">Banner Name</th>
+                            <th className="py-3.5 px-6">Banner Type</th>
+                            <th className="py-3.5 px-6">Target Redirect Link</th>
+                            <th className="py-3.5 px-6">Priority</th>
+                            <th className="py-3.5 px-6 text-center">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {bannerGames.map(game => (
+                            <tr key={game.id} className="hover:bg-zinc-50/50 transition duration-150">
+                              <td className="py-4 px-6 shrink-0 select-none">
+                                <img src={game.image_url} alt="" className="w-16 h-10 object-cover rounded-lg bg-zinc-100 border border-zinc-200/50" />
+                              </td>
+                              <td className="py-4 px-6">
+                                <span className="font-bold text-zinc-800 text-sm block">{game.title}</span>
+                              </td>
+                              <td className="py-4 px-6">
+                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                  game.categories?.name?.toLowerCase() === "banners" 
+                                    ? "bg-red-50 text-[#E10600] border border-red-100" 
+                                    : "bg-blue-50 text-blue-600 border border-blue-100"
+                                }`}>
+                                  {game.categories?.name?.toLowerCase() === "banners" ? "Hero Carousel" : "Promo Grid"}
+                                </span>
+                              </td>
+                              <td className="py-4 px-6 font-mono text-zinc-500 text-xs">
+                                {game.description || <span className="text-zinc-300 italic">None (Defaults to product page)</span>}
+                              </td>
+                              <td className="py-4 px-6 text-zinc-600 font-bold text-xs">
+                                {game.display_order ?? 0}
+                              </td>
+                              <td className="py-4 px-6 text-center">
+                                <div className="flex justify-center items-center gap-2">
+                                  <button 
+                                    onClick={() => handleEditGame(game)}
+                                    className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition"
+                                    title="Edit banner"
+                                    aria-label="Edit banner"
+                                  >
+                                    <PencilSimple className="w-4 h-4" />
+                                  </button>
+                                  <button 
+                                    onClick={() => handleDeleteGame(game.id)}
+                                    className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition"
+                                    title="Delete banner"
+                                    aria-label="Delete banner"
+                                  >
+                                    <Trash className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
         </main>
       </div>
 
@@ -2451,148 +2657,9 @@ const Admin = () => {
             {/* Modal Body / Form */}
             <form onSubmit={handleSubmitGame} className="flex-1 overflow-y-auto p-5 space-y-4 text-left text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                
+                {/* 1. Category / Genre (Placed first so Adaptable UI activates instantly) */}
                 <div className="sm:col-span-2">
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Game Title *</label>
-                  <input
-                    type="text"
-                    required
-                    value={gameFormData.title}
-                    onChange={(e) => setGameFormData({ ...gameFormData, title: e.target.value })}
-                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                    placeholder="Grand Theft Auto V"
-                  />
-                </div>
-
-                <div className="sm:col-span-2 space-y-3">
-                  <div className="flex items-center justify-between bg-zinc-50 border border-[#E5E5E5] p-3 rounded-xl select-none">
-                    <div>
-                      <span className="text-zinc-700 font-bold block">Structured Description Details</span>
-                      <span className="text-zinc-400 text-[10px] block font-medium">Toggle to write detailed Overview, Story, Gameplay, and Key Features</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setGameFormData({ ...gameFormData, is_structured: !gameFormData.is_structured })}
-                      className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-1 shrink-0 ${gameFormData.is_structured ? 'bg-[#E10600]' : 'bg-zinc-300'}`}
-                    >
-                      <div className={`w-4 h-4 bg-white rounded-full shadow-md transform transition-transform ${gameFormData.is_structured ? 'translate-x-5' : 'translate-x-0'}`} />
-                    </button>
-                  </div>
-
-                  {!gameFormData.is_structured ? (
-                    <div>
-                      <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Simple Description</label>
-                      <textarea
-                        value={gameFormData.description}
-                        onChange={(e) => setGameFormData({ ...gameFormData, description: e.target.value })}
-                        className="w-full h-24 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                        placeholder="Game summary details..."
-                      />
-                    </div>
-                  ) : (
-                    <div className="space-y-3 bg-zinc-50/50 border border-[#E5E5E5] p-4 rounded-xl">
-                      <div>
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Overview (Intro) *</label>
-                        <textarea
-                          required={gameFormData.is_structured}
-                          value={gameFormData.overview}
-                          onChange={(e) => setGameFormData({ ...gameFormData, overview: e.target.value })}
-                          className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                          placeholder="Brief 2-4 sentences explaining what the game is..."
-                        />
-                      </div>
-                      
-                      <div>
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Story & Setting</label>
-                        <textarea
-                          value={gameFormData.story}
-                          onChange={(e) => setGameFormData({ ...gameFormData, story: e.target.value })}
-                          className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                          placeholder="Explain the game's world, setting, and basic premise..."
-                        />
-                      </div>
-
-                      <div>
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Gameplay Experience</label>
-                        <textarea
-                          value={gameFormData.gameplay}
-                          onChange={(e) => setGameFormData({ ...gameFormData, gameplay: e.target.value })}
-                          className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                          placeholder="Explain the core gameplay loop and mechanics..."
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <label className="text-zinc-400 font-bold uppercase text-[9px] block">Key Features</label>
-                          <button
-                            type="button"
-                            onClick={() => setGameFormData({ ...gameFormData, features: [...gameFormData.features, ''] })}
-                            className="text-[10px] font-bold text-[#E10600] hover:text-[#C10500] uppercase tracking-wider transition"
-                          >
-                            + Add Feature
-                          </button>
-                        </div>
-                        
-                        <div className="space-y-2">
-                          {gameFormData.features.map((feature, idx) => (
-                            <div key={idx} className="flex gap-2">
-                              <input
-                                type="text"
-                                value={feature}
-                                onChange={(e) => {
-                                  const updated = [...gameFormData.features];
-                                  updated[idx] = e.target.value;
-                                  setGameFormData({ ...gameFormData, features: updated });
-                                }}
-                                className="flex-1 h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                                placeholder={`Feature #${idx + 1}`}
-                              />
-                              {gameFormData.features.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const updated = gameFormData.features.filter((_, i) => i !== idx);
-                                    setGameFormData({ ...gameFormData, features: updated });
-                                  }}
-                                  className="px-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-500 rounded-lg text-[10px] font-bold transition uppercase"
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Sale Price (₹) *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={gameFormData.price}
-                    onChange={(e) => setGameFormData({ ...gameFormData, price: e.target.value })}
-                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
-                    placeholder="99.00"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Steam Price (₹) [Crossed]</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={gameFormData.steam_price}
-                    onChange={(e) => setGameFormData({ ...gameFormData, steam_price: e.target.value })}
-                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
-                    placeholder="999.00"
-                  />
-                </div>
-
-                <div>
                   <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Category / Genre *</label>
                   <select
                     required
@@ -2600,26 +2667,221 @@ const Admin = () => {
                     onChange={(e) => setGameFormData({ ...gameFormData, category_id: e.target.value })}
                     className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 bg-white font-bold uppercase tracking-wider transition"
                   >
-                    {categories.map(c => (
-                      <option key={c.id} value={c.id.toString()}>{c.name}</option>
-                    ))}
+                    {categories
+                      .filter(c => {
+                        const isBannerCat = c.name.toLowerCase() === "banners" || c.name.toLowerCase() === "promo banners";
+                        return activeTab === "banners" ? isBannerCat : !isBannerCat;
+                      })
+                      .map(c => (
+                        <option key={c.id} value={c.id.toString()}>{c.name}</option>
+                      ))
+                    }
                   </select>
                 </div>
 
-                <div>
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Platform *</label>
-                  <select
+                {/* 2. Title Label changes dynamically if it's a Banner */}
+                <div className="sm:col-span-2">
+                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">
+                    {(() => {
+                      const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
+                      const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
+                      return isBanner ? "Banner Title / Name (For Admin Identification) *" : "Game Title *";
+                    })()}
+                  </label>
+                  <input
+                    type="text"
                     required
-                    value={gameFormData.platform || "Steam"}
-                    onChange={(e) => setGameFormData({ ...gameFormData, platform: e.target.value })}
-                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 bg-white font-bold uppercase tracking-wider transition"
-                  >
-                    {PLATFORM_OPTIONS.map(p => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
+                    value={gameFormData.title}
+                    onChange={(e) => setGameFormData({ ...gameFormData, title: e.target.value })}
+                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                    placeholder={(() => {
+                      const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
+                      const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
+                      return isBanner ? "e.g. Slide 1 Summer Deals" : "Grand Theft Auto V";
+                    })()}
+                  />
                 </div>
 
+                {/* 3. Render Link redirect box instead of Description if it is a Banner Category */}
+                {(() => {
+                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
+                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
+                  
+                  if (isBanner) {
+                    return (
+                      <div className="sm:col-span-2">
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Target Redirect Link (Optional)</label>
+                        <input
+                          type="text"
+                          value={gameFormData.description || ""}
+                          onChange={(e) => setGameFormData({ ...gameFormData, description: e.target.value })}
+                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                          placeholder="e.g. /games?platform=Steam or /game/[id] or custom link"
+                        />
+                        <span className="text-[10px] text-zinc-400 font-medium mt-1 block">When a user clicks this banner on the homepage, they will be redirected to this link. Leave blank to point nowhere or default to product page.</span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="sm:col-span-2 space-y-3">
+                      <div className="flex items-center justify-between bg-zinc-50 border border-[#E5E5E5] p-3 rounded-xl select-none">
+                        <div>
+                          <span className="text-zinc-700 font-bold block">Structured Description Details</span>
+                          <span className="text-zinc-400 text-[10px] block font-medium">Toggle to write detailed Overview, Story, Gameplay, and Key Features</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setGameFormData({ ...gameFormData, is_structured: !gameFormData.is_structured })}
+                          className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-1 shrink-0 ${gameFormData.is_structured ? 'bg-[#E10600]' : 'bg-zinc-300'}`}
+                        >
+                          <div className={`w-4 h-4 bg-white rounded-full shadow-md transform transition-transform ${gameFormData.is_structured ? 'translate-x-5' : 'translate-x-0'}`} />
+                        </button>
+                      </div>
+
+                      {!gameFormData.is_structured ? (
+                        <div>
+                          <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Simple Description</label>
+                          <textarea
+                            value={gameFormData.description}
+                            onChange={(e) => setGameFormData({ ...gameFormData, description: e.target.value })}
+                            className="w-full h-24 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                            placeholder="Game summary details..."
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-3 bg-zinc-50/50 border border-[#E5E5E5] p-4 rounded-xl">
+                          <div>
+                            <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Overview (Intro) *</label>
+                            <textarea
+                              required={gameFormData.is_structured}
+                              value={gameFormData.overview}
+                              onChange={(e) => setGameFormData({ ...gameFormData, overview: e.target.value })}
+                              className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                              placeholder="Brief 2-4 sentences explaining what the game is..."
+                            />
+                          </div>
+                          
+                          <div>
+                            <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Story & Setting</label>
+                            <textarea
+                              value={gameFormData.story}
+                              onChange={(e) => setGameFormData({ ...gameFormData, story: e.target.value })}
+                              className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                              placeholder="Explain the game's world, setting, and basic premise..."
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Gameplay Experience</label>
+                            <textarea
+                              value={gameFormData.gameplay}
+                              onChange={(e) => setGameFormData({ ...gameFormData, gameplay: e.target.value })}
+                              className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                              placeholder="Explain the core gameplay loop and mechanics..."
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <label className="text-zinc-400 font-bold uppercase text-[9px] block">Key Features</label>
+                              <button
+                                type="button"
+                                onClick={() => setGameFormData({ ...gameFormData, features: [...gameFormData.features, ''] })}
+                                className="text-[10px] font-bold text-[#E10600] hover:text-[#C10500] uppercase tracking-wider transition"
+                              >
+                                + Add Feature
+                              </button>
+                            </div>
+                            
+                            <div className="space-y-2">
+                              {gameFormData.features.map((feature, idx) => (
+                                <div key={idx} className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    value={feature}
+                                    onChange={(e) => {
+                                      const updated = [...gameFormData.features];
+                                      updated[idx] = e.target.value;
+                                      setGameFormData({ ...gameFormData, features: updated });
+                                    }}
+                                    className="flex-1 h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                                    placeholder={`Feature #${idx + 1}`}
+                                  />
+                                  {gameFormData.features.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = gameFormData.features.filter((_, i) => i !== idx);
+                                        setGameFormData({ ...gameFormData, features: updated });
+                                      }}
+                                      className="px-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-500 rounded-lg text-[10px] font-bold transition uppercase"
+                                    >
+                                      Remove
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* 4. Sale/Steam Price & Platform (Only shown if NOT banner category) */}
+                {(() => {
+                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
+                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
+                  
+                  if (isBanner) return null;
+
+                  return (
+                    <>
+                      <div>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Sale Price (₹) *</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          value={gameFormData.price}
+                          onChange={(e) => setGameFormData({ ...gameFormData, price: e.target.value })}
+                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
+                          placeholder="99.00"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Steam Price (₹) [Crossed]</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={gameFormData.steam_price}
+                          onChange={(e) => setGameFormData({ ...gameFormData, steam_price: e.target.value })}
+                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
+                          placeholder="999.00"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Platform *</label>
+                        <select
+                          required
+                          value={gameFormData.platform || "Steam"}
+                          onChange={(e) => setGameFormData({ ...gameFormData, platform: e.target.value })}
+                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 bg-white font-bold uppercase tracking-wider transition"
+                        >
+                          {PLATFORM_OPTIONS.map(p => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {/* 5. Display Priority (Always shown) */}
                 <div>
                   <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">
                     Display Priority <span className="text-zinc-300 normal-case font-medium">(lower = shown first, 1 = top)</span>
@@ -2635,48 +2897,72 @@ const Admin = () => {
                   />
                 </div>
 
+                {/* 6. Cover Image (Always shown with Upload uploader) */}
                 <div className="sm:col-span-2">
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Cover Image URL</label>
-                  <input
-                    type="url"
-                    value={gameFormData.image_url}
-                    onChange={(e) => setGameFormData({ ...gameFormData, image_url: e.target.value })}
-                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                    placeholder="https://image-url..."
-                  />
+                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Cover Image</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={gameFormData.image_url}
+                      onChange={(e) => setGameFormData({ ...gameFormData, image_url: e.target.value })}
+                      className="flex-1 h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                      placeholder="Paste image URL or upload file..."
+                    />
+                    <label className="h-10 bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 text-zinc-700 hover:text-zinc-900 rounded-lg px-4 flex items-center justify-center font-bold text-xs uppercase tracking-wider transition cursor-pointer select-none">
+                      <span>{uploadingImage ? "..." : "Upload"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImage}
+                        onChange={handleImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {uploadingImage && <span className="text-[10px] text-[#E10600] font-bold mt-1 block">Uploading image...</span>}
                 </div>
 
-                <div className="sm:col-span-2 flex flex-wrap gap-5 mt-2 select-none border border-zinc-100 p-3 rounded-xl bg-zinc-50/50">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input 
-                      type="checkbox"
-                      checked={gameFormData.in_stock}
-                      onChange={(e) => setGameFormData({ ...gameFormData, in_stock: e.target.checked })}
-                      className="w-4 h-4 accent-[#E10600]"
-                    />
-                    <span className="font-bold text-zinc-700">In Stock Status</span>
-                  </label>
+                {/* 7. Stock Checkboxes (Only shown if NOT banner category) */}
+                {(() => {
+                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
+                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
                   
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input 
-                      type="checkbox"
-                      checked={gameFormData.is_new}
-                      onChange={(e) => setGameFormData({ ...gameFormData, is_new: e.target.checked })}
-                      className="w-4 h-4 accent-[#E10600]"
-                    />
-                    <span className="font-bold text-zinc-700">New Release Badge</span>
-                  </label>
+                  if (isBanner) return null;
 
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input 
-                      type="checkbox"
-                      checked={gameFormData.is_bundle}
-                      onChange={(e) => setGameFormData({ ...gameFormData, is_bundle: e.target.checked })}
-                      className="w-4 h-4 accent-[#E10600]"
-                    />
-                    <span className="font-bold text-zinc-700">Bundle Offer</span>
-                  </label>
-                </div>
+                  return (
+                    <div className="sm:col-span-2 flex flex-wrap gap-5 mt-2 select-none border border-zinc-100 p-3 rounded-xl bg-zinc-50/50">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input 
+                          type="checkbox"
+                          checked={gameFormData.in_stock}
+                          onChange={(e) => setGameFormData({ ...gameFormData, in_stock: e.target.checked })}
+                          className="w-4 h-4 accent-[#E10600]"
+                        />
+                        <span className="font-bold text-zinc-700">In Stock Status</span>
+                      </label>
+                      
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input 
+                          type="checkbox"
+                          checked={gameFormData.is_new}
+                          onChange={(e) => setGameFormData({ ...gameFormData, is_new: e.target.checked })}
+                          className="w-4 h-4 accent-[#E10600]"
+                        />
+                        <span className="font-bold text-zinc-700">New Release Badge</span>
+                      </label>
+
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input 
+                          type="checkbox"
+                          checked={gameFormData.is_bundle}
+                          onChange={(e) => setGameFormData({ ...gameFormData, is_bundle: e.target.checked })}
+                          className="w-4 h-4 accent-[#E10600]"
+                        />
+                        <span className="font-bold text-zinc-700">Bundle Offer</span>
+                      </label>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Modal Actions */}

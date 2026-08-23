@@ -25,7 +25,8 @@ import {
   Copy,
   Play,
   CheckCircle,
-  XCircle
+  XCircle,
+  Lock
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { notify } from "../utils/notify";
@@ -83,6 +84,8 @@ const GameDetails = () => {
     alreadyReviewed: false,
     existingReview: null
   });
+
+  const [activeGuarantee, setActiveGuarantee] = useState(null);
 
   const inWishlist = isGameInWishlist(id);
 
@@ -158,7 +161,10 @@ const GameDetails = () => {
   const generateRecommendations = useCallback(async (currentGame) => {
     try {
       const res = await axios.get(`${API}/games`);
-      const allGames = (res.data || []).filter(g => g.id !== currentGame.id && g.in_stock !== false);
+      const allGames = (res.data || []).filter(g => {
+        const isBanner = g.categories?.name?.toLowerCase() === "banners" || g.categories?.name?.toLowerCase() === "promo banners";
+        return g.id !== currentGame.id && g.in_stock !== false && !isBanner;
+      });
       
       const storageKey = user ? `cg39_recent_${user.id}` : "cg39_guest_recent";
       let recent = [];
@@ -416,7 +422,13 @@ const GameDetails = () => {
       navigate("/login");
       return;
     }
-    toggleWishlist(game.id);
+    const wasInWishlist = inWishlist;
+    await toggleWishlist(game.id);
+    if (wasInWishlist) {
+      toast.info(`"${game.title}" removed from wishlist.`);
+    } else {
+      toast.success(`"${game.title}" saved to wishlist.`);
+    }
   };
 
   const handleSubmitReview = async (e) => {
@@ -621,156 +633,159 @@ const GameDetails = () => {
               </div>
             </div>
 
-            {/* PRICING BLOCK */}
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-5 max-w-md select-none">
-              <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider block mb-2">Deal Price</span>
-              
-              {hasDiscount ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3">
-                    <span className="text-3xl font-extrabold text-white">₹{salePrice.toLocaleString()}</span>
-                    <span className="text-zinc-500 line-through text-base">₹{steamPrice.toLocaleString()}</span>
-                    <span className="bg-[#E00000] text-white text-[9px] font-black px-2 py-0.5 rounded">
-                      -{discountPercentage}% OFF
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-bold bg-emerald-500/5 px-2.5 py-1 rounded w-fit border border-emerald-500/10">
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>Save ₹{savings.toLocaleString()} compared to Steam Store</span>
-                  </div>
+            {/* UNIFIED PURCHASE CARD */}
+            <div className="bg-white border border-zinc-200 rounded-2xl p-5 max-w-md select-none space-y-4 shadow-xl">
+              <div className="flex items-baseline justify-between border-b border-zinc-200 pb-3.5">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-extrabold text-zinc-900">₹{salePrice.toLocaleString()}</span>
+                  {hasDiscount && (
+                    <span className="text-zinc-400 line-through text-sm">₹{steamPrice.toLocaleString()}</span>
+                  )}
                 </div>
-              ) : (
-                <span className="text-3xl font-extrabold text-white">₹{salePrice.toLocaleString()}</span>
-              )}
-            </div>
-
-            {/* CTAS AND ACTIONS */}
-            <div className="flex flex-col sm:flex-row items-center gap-3 max-w-md pt-2">
-              <button
-                onClick={handleBuyNow}
-                disabled={buyNowLoading}
-                className="w-full sm:flex-1 bg-[#E00000] hover:bg-[#F00000] text-white rounded-xl min-h-[46px] font-bold uppercase text-xs tracking-wider transition flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
-                aria-label={`Buy ${game.title} now`}
-              >
-                <Zap className="w-4 h-4" />
-                {buyNowLoading ? "Processing..." : "Buy Now"}
-              </button>
-
-              <button
-                onClick={handleAddToCart}
-                disabled={cartLoading}
-                className={`w-full sm:flex-1 text-white rounded-xl min-h-[46px] font-bold uppercase text-xs tracking-wider transition flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50 ${
-                  isInCart 
-                    ? "bg-[#16A34A]/10 hover:bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 font-extrabold" 
-                    : "bg-[#111111] hover:bg-[#151515] border border-white/8 hover:border-white/20"
-                }`}
-                aria-label={isInCart ? `Added ${game.title} to cart` : `Add ${game.title} to cart`}
-              >
-                {isInCart ? (
-                  <>
-                    <Check className="w-4 h-4 text-emerald-400" weight="bold" />
-                    <span>Added to Cart</span>
-                  </>
-                ) : (
-                  <>
-                    <ShoppingCart className="w-4 h-4 text-zinc-400" />
-                    <span>Add to Cart</span>
-                  </>
+                {hasDiscount && (
+                  <span className="bg-[#E00000] text-white text-[9px] font-black px-2 py-0.5 rounded">
+                    -{discountPercentage}% OFF
+                  </span>
                 )}
-              </button>
+              </div>
 
-              <button 
-                onClick={handleToggleWishlist} 
-                disabled={wishlistLoading}
-                className="w-full sm:w-auto bg-[#111111] hover:bg-[#151515] border border-white/8 hover:border-white/20 min-h-[46px] px-4 rounded-xl text-zinc-400 hover:text-[#E00000] transition flex items-center justify-center gap-2 active:scale-[0.98] text-xs font-bold uppercase tracking-wider"
-                aria-label={inWishlist ? `Remove ${game.title} from wishlist` : `Add ${game.title} to wishlist`}
-              >
-                <Heart className={`w-4 h-4 shrink-0 ${inWishlist ? "fill-[#E00000] text-[#E00000]" : ""}`} />
-                <span>{inWishlist ? "SAVED" : "ADD TO WISHLIST"}</span>
-              </button>
+              {hasDiscount && (
+                <div className="flex items-center gap-1.5 text-[10px] text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg w-fit mt-2.5">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                  <span>Save ₹{savings.toLocaleString()} compared to Steam</span>
+                </div>
+              )}
+
+              {/* ACTION BUTTONS ROW */}
+              <div className="flex items-center gap-2.5 pt-1">
+                {/* Buy Now (Dominant) */}
+                <button
+                  onClick={handleBuyNow}
+                  disabled={buyNowLoading}
+                  className="flex-1 bg-[#E00000] hover:bg-[#F00000] text-white rounded-xl h-11 font-extrabold uppercase text-xs tracking-wider transition flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  aria-label={`Buy ${game.title} now`}
+                >
+                  <Zap className="w-4 h-4 fill-white" />
+                  <span>{buyNowLoading ? "..." : "Buy Now"}</span>
+                </button>
+
+                {/* Add to Cart (Icon only) */}
+                <button
+                  onClick={handleAddToCart}
+                  disabled={cartLoading}
+                  className="w-11 h-11 rounded-xl flex items-center justify-center transition active:scale-[0.98] disabled:opacity-50 shrink-0 bg-white border border-zinc-200 hover:border-zinc-300 text-zinc-800"
+                  aria-label={isInCart ? "Added to Cart" : "Add to Cart"}
+                  title={isInCart ? "Added to Cart" : "Add to Cart"}
+                >
+                  {isInCart
+                    ? <Check className="w-4.5 h-4.5 text-emerald-500" weight="bold" />
+                    : <ShoppingCart className="w-4.5 h-4.5 text-zinc-700" />
+                  }
+                </button>
+
+                {/* Wishlist (Icon only) */}
+                <button
+                  onClick={handleToggleWishlist}
+                  disabled={wishlistLoading}
+                  className="w-11 h-11 rounded-xl flex items-center justify-center transition active:scale-[0.98] shrink-0 bg-white border border-zinc-200 hover:border-zinc-300 text-zinc-800"
+                  aria-label={inWishlist ? "Remove from wishlist" : "Add to wishlist"}
+                  title={inWishlist ? "Saved" : "Add to Wishlist"}
+                >
+                  <Heart
+                    weight={inWishlist ? "fill" : "regular"}
+                    className={`w-4.5 h-4.5 ${inWishlist ? "text-[#E00000]" : "text-zinc-700"}`}
+                  />
+                </button>
+              </div>
             </div>
 
-            {/* Purchase Guarantees Card */}
-            <div className="bg-[#111111]/40 border border-white/5 rounded-2xl p-5 space-y-4 select-none mt-6 text-left">
-              <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 block border-b border-white/5 pb-2">
-                Store Guarantees
-              </span>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="flex gap-3 items-start">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <div className="leading-tight">
-                    <span className="text-xs font-bold text-white block">100% Secure Checkout</span>
-                    <span className="text-[10px] text-zinc-500 font-medium block mt-0.5">UPI & verified payment verification</span>
-                  </div>
-                </div>
+            {/* Purchase Guarantees Card - About-style layout */}
+            <div className="mt-6 text-left space-y-5 border-t border-zinc-200 pt-5">
+              <h3 className="text-xl font-black uppercase tracking-wide text-zinc-900 flex items-center gap-2.5 select-none">
+                <Lock className="w-5 h-5 text-[#E00000]" /> Store Guarantees
+              </h3>
 
-                <div className="flex gap-3 items-start">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-                    <Zap className="w-4 h-4 text-amber-400" />
-                  </div>
-                  <div className="leading-tight">
-                    <span className="text-xs font-bold text-white block">Instant Digital Delivery</span>
-                    <span className="text-[10px] text-zinc-500 font-medium block mt-0.5">Dispatch coordinates within 5-30 mins</span>
-                  </div>
-                </div>
+              {/* 100% Secure Checkout */}
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Secure Payment</h4>
+                <p className="text-sm text-zinc-700 leading-relaxed">Pay easily using your preferred UPI app. Payments are processed securely and verified before your order is confirmed.</p>
+                <ul className="space-y-1.5 mt-2">
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Google Pay, PhonePe, Paytm &amp; other UPI apps supported</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Secure payment verification</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Payment confirmed before access is delivered</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>No hidden charges</span></li>
+                </ul>
+              </div>
 
-                <div className="flex gap-3 items-start">
-                  <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                    <Gamepad2 className="w-4 h-4 text-blue-400" />
-                  </div>
-                  <div className="leading-tight">
-                    <span className="text-xs font-bold text-white block">Genuine Games Only</span>
-                    <span className="text-[10px] text-zinc-500 font-medium block mt-0.5">Authentic offline accounts & licenses</span>
-                  </div>
-                </div>
+              {/* Fast Gaming Access */}
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Fast Gaming Access</h4>
+                <p className="text-sm text-zinc-700 leading-relaxed">Get your purchased Steam gaming access quickly after payment confirmation. No physical delivery — everything is delivered digitally.</p>
+                <ul className="space-y-1.5 mt-2">
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Typical delivery within 5–30 minutes</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Steam account access delivered digitally</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Delivery through WhatsApp / email</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>24/7 order processing</span></li>
+                </ul>
+              </div>
 
-                <div className="flex gap-3 items-start">
-                  <div className="w-8 h-8 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center shrink-0">
-                    <Check className="w-4 h-4 text-red-400" />
-                  </div>
-                  <div className="leading-tight">
-                    <span className="text-xs font-bold text-white block">Buyer Protection</span>
-                    <span className="text-[10px] text-zinc-500 font-medium block mt-0.5">Replacement warranty for setup issues</span>
-                  </div>
-                </div>
+              {/* Steam Gaming Access */}
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Steam Gaming Access</h4>
+                <p className="text-sm text-zinc-700 leading-relaxed">Get access to the Steam games listed on our store at affordable prices. Each product clearly specifies the type of access provided.</p>
+                <ul className="space-y-1.5 mt-2">
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Steam account-based gaming access</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Game-specific access as mentioned in the product</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Login details provided after payment verification</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Product instructions included where required</span></li>
+                </ul>
+              </div>
+
+              {/* Customer Support */}
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Customer Support</h4>
+                <p className="text-sm text-zinc-700 leading-relaxed">Having trouble accessing your purchased game? Our support team is available to help with eligible account or setup issues.</p>
+                <ul className="space-y-1.5 mt-2">
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Support for login and setup issues</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Assistance through WhatsApp</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Replacement support for eligible issues</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Support according to our store policy</span></li>
+                </ul>
               </div>
             </div>
           </div>
         </section>
 
         {/* SPECS AND ABOUT THE GAME */}
-        <section className="flex flex-col md:grid md:grid-cols-12 gap-8 items-start mb-16 border-t border-white/8 pt-12">
+        <section className="flex flex-col md:grid md:grid-cols-12 gap-8 items-start mb-16 border-t border-zinc-200 pt-12">
           {/* About section */}
           <div className="order-2 md:order-1 md:col-span-8 space-y-4">
-            <h3 className="text-lg font-bold uppercase tracking-wide text-white flex items-center gap-2 select-none">
-              <FileText className="w-4.5 h-4.5 text-[#E00000]" /> About This Game
+            <h3 className="text-xl font-black uppercase tracking-wide text-zinc-900 flex items-center gap-2.5 select-none">
+              <FileText className="w-5 h-5 text-[#E00000]" /> About This Game
             </h3>
             {aboutData ? (
-              <div className="space-y-6 text-zinc-400 text-sm leading-relaxed pr-4">
-                <p className="text-zinc-300">
+              <div className="space-y-5 text-zinc-700 text-sm leading-relaxed pr-4">
+                <p className="text-zinc-800">
                   {aboutData.overview}
                 </p>
                 
                 {aboutData.story && (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">
-                      Story & Setting
+                      Story &amp; Setting
                     </h4>
-                    <p>
+                    <p className="text-zinc-700">
                       {aboutData.story}
                     </p>
                   </div>
                 )}
 
                 {aboutData.gameplay && (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">
                       Gameplay Experience
                     </h4>
-                    <p>
+                    <p className="text-zinc-700">
                       {aboutData.gameplay}
                     </p>
                   </div>
@@ -781,10 +796,10 @@ const GameDetails = () => {
                     <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">
                       Key Features
                     </h4>
-                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+                    <ul className="space-y-2.5">
                       {aboutData.features.map((feature, idx) => (
-                        <li key={idx} className="flex items-start gap-2">
-                          <span className="text-[#E00000] font-black mt-0.5">•</span>
+                        <li key={idx} className="flex items-start gap-2 text-zinc-700">
+                          <span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span>
                           <span>{feature}</span>
                         </li>
                       ))}
@@ -793,36 +808,36 @@ const GameDetails = () => {
                 )}
               </div>
             ) : (
-              <p className="text-zinc-400 text-sm leading-relaxed whitespace-pre-line pr-4">
+              <p className="text-zinc-700 text-sm leading-relaxed whitespace-pre-line pr-4">
                 {game.description}
               </p>
             )}
           </div>
 
           {/* Specs panel */}
-          <div className="order-1 md:order-2 md:col-span-4 w-full bg-[#111111] border border-white/8 rounded-2xl p-6 select-none">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-white border-b border-white/5 pb-3 mb-4">
+          <div className="order-1 md:order-2 md:col-span-4 w-full bg-zinc-50 border border-zinc-200 rounded-2xl p-6 select-none">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-zinc-900 border-b border-zinc-200 pb-3 mb-4">
               Game Information
             </h3>
             
             <div className="space-y-4 text-xs">
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-zinc-500 uppercase font-bold">Platform</span>
-                <span className="text-white font-medium">{game.platform || "PC (Steam)"}</span>
+                <span className="text-zinc-900 font-medium">{game.platform || "PC (Steam)"}</span>
               </div>
               {game.categories?.name && (
                 <div className="flex justify-between items-center py-0.5">
                   <span className="text-zinc-500 uppercase font-bold">Genre</span>
-                  <span className="text-white font-medium">{game.categories.name}</span>
+                  <span className="text-zinc-900 font-medium">{game.categories.name}</span>
                 </div>
               )}
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-zinc-500 uppercase font-bold">Delivery format</span>
-                <span className="text-white font-medium">Digital Coordinates</span>
+                <span className="text-zinc-900 font-medium">Digital Coordinates</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-zinc-500 uppercase font-bold">Availability</span>
-                <span className="text-emerald-400 font-bold uppercase">In Stock</span>
+                <span className="text-emerald-600 font-bold uppercase">In Stock</span>
               </div>
             </div>
           </div>

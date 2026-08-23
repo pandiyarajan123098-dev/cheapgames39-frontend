@@ -59,10 +59,8 @@ export const WishlistProvider = ({ children }) => {
     // OPTIMISTIC UPDATE: Update state immediately for instant feedback
     if (exists) {
       setWishlist((prev) => prev.filter((item) => String(item.game_id) !== String(gameId)));
-      toast.success("Removed from wishlist");
     } else {
       setWishlist((prev) => [...prev, { game_id: gameId, id: `temp-${Date.now()}` }]);
-      toast.success("Added to wishlist");
     }
     localStorage.setItem("cg39_wishlist_sync", Date.now().toString());
 

@@ -194,3 +194,37 @@ select:focus-visible {
 .whatsapp-icon-white path {
   fill: #ffffff !important;
 }
+
+/* Hide scrollbar utility for Webkit, IE, Edge, and Firefox */
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
+}
+
+/* ── Professional Toast Notifications ───────────────────────── */
+.toast-success {
+  border-left: 4px solid #22c55e !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+}
+
+.toast-error {
+  border-left: 4px solid #ef4444 !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+}
+
+.toast-warning {
+  border-left: 4px solid #f59e0b !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+}
+
+.toast-info {
+  border-left: 4px solid #3b82f6 !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+}

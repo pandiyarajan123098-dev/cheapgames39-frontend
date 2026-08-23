@@ -101,22 +101,31 @@ function App() {
               <MainLayout>
                 <Toaster
                   position="top-right"
-                  theme="dark"
+                  theme="light"
                   closeButton
-                  duration={1800}
-                  gap={10}
+                  duration={3000}
+                  gap={8}
                   offset={20}
                   visibleToasts={4}
                   toastOptions={{
                     style: {
-                      borderRadius: '12px',
-                      fontSize: '13px',
+                      borderRadius: '10px',
+                      fontSize: '13.5px',
                       fontFamily: 'inherit',
-                      boxShadow: '0 12px 32px rgba(0,0,0,0.10)',
-                      padding: '14px 16px',
-                      maxWidth: '380px',
+                      fontWeight: '500',
+                      boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
+                      padding: '12px 16px',
+                      maxWidth: '360px',
+                      background: '#ffffff',
+                      color: '#18181b',
+                      border: '1px solid #e4e4e7',
                     },
-                    className: 'cg39-toast',
+                    classNames: {
+                      success: 'toast-success',
+                      error: 'toast-error',
+                      warning: 'toast-warning',
+                      info: 'toast-info',
+                    },
                   }}
                 />
                 <OfflineIndicator />
