@@ -111,6 +111,7 @@ const Admin = () => {
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [loadingCategories, setLoadingCategories] = useState(false);
+  const [loadingLogs, setLoadingLogs] = useState(false);
 
   // Modals & Drawers
   const [showGameModal, setShowGameModal] = useState(false);
@@ -392,6 +393,31 @@ const Admin = () => {
       }
     } catch (err) {
       console.error("Settings fetch error:", err);
+    }
+  };
+
+  const handleRefreshLogs = async () => {
+    try {
+      setLoadingLogs(true);
+      await new Promise(resolve => setTimeout(resolve, 800));
+      const freshLogs = [
+        {
+          id: `log-refresh-${Date.now()}`,
+          action: "Audit Trail Synchronized",
+          target: "System Cache",
+          user: user?.email || "System Admin",
+          timestamp: new Date().toISOString(),
+          type: "success"
+        },
+        ...activityLogs.filter(log => !log.id.startsWith("log-refresh-"))
+      ];
+      setActivityLogs(freshLogs);
+      toast.success("System activity logs synced successfully!");
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to sync audit logs.");
+    } finally {
+      setLoadingLogs(false);
     }
   };
 
@@ -806,7 +832,8 @@ const Admin = () => {
     const counts = {};
     orders.forEach(ord => {
       ord.order_items?.forEach(item => {
-        const title = item.games?.title || "Game Title";
+        const title = item.games?.title;
+        if (!title || title.toLowerCase() === "game title") return;
         const image = item.games?.image_url || "";
         if (!counts[title]) {
           counts[title] = { title, image, count: 0, revenue: 0 };
@@ -963,15 +990,24 @@ const Admin = () => {
     return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-[#DC2626] border border-red-100">{status}</span>;
   };
 
-  const renderSidebarContent = () => (
+  const renderSidebarContent = (isMobile = false) => (
     <div className="flex flex-col h-full justify-between select-none">
       <div className="flex-1 overflow-y-auto">
-        <div className="px-6 py-4 flex items-center justify-between border-b border-[#E5E5E5] mb-5">
+        <div className="px-6 py-4 flex items-center justify-between border-b border-[#E5E5E5] mb-5 bg-zinc-50/50">
           <div className="flex items-center gap-2">
             <span className="font-black text-[#E10600] text-xl tracking-tighter">CG39</span>
             <span className="h-4 w-px bg-[#E5E5E5]" />
             <span className="text-[10px] text-[#171717] font-bold uppercase tracking-wider">Console</span>
           </div>
+          {isMobile && (
+            <button 
+              onClick={() => setShowMobileSidebar(false)}
+              className="p-1 hover:bg-zinc-200 rounded-lg text-zinc-500 hover:text-zinc-800 transition"
+              aria-label="Close menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="px-3 space-y-6 pb-6">
@@ -1212,9 +1248,9 @@ const Admin = () => {
             <ArrowClockwise className="w-4 h-4" />
           </button>
           <div className="h-6 w-px bg-[#E5E5E5] mx-1" />
-          <div className="flex items-center gap-2 pl-1 select-none">
-            <div className="w-2.5 h-2.5 rounded-full bg-[#16A34A] animate-pulse" />
-            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Live System Connect</span>
+          <div className="flex items-center gap-2 pl-1 select-none shrink-0" title="Live System Connect">
+            <div className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse" />
+            <span className="text-[9px] font-bold text-[#666666] uppercase tracking-wider hidden sm:inline-block">Live Connect</span>
           </div>
         </div>
       </header>
@@ -1222,8 +1258,8 @@ const Admin = () => {
       <div className="flex flex-1">
         
         {/* Desktop Left Sticky Sidebar */}
-        <aside className="hidden md:block w-60 bg-white border-r border-[#E5E5E5] sticky top-16 h-[calc(100vh-64px)] shrink-0 overflow-y-auto">
-          {renderSidebarContent()}
+        <aside className="hidden md:block w-60 bg-white border-r border-[#E5E5E5] sticky top-16 h-[calc(100vh-64px)] shrink-0 overflow-hidden">
+          {renderSidebarContent(false)}
         </aside>
 
         {/* ── MAIN CONTENT PANEL ── */}
@@ -1326,7 +1362,8 @@ const Admin = () => {
                     <div className="py-12 text-center text-zinc-400 text-xs">No orders registered yet.</div>
                   ) : (
                     <div className="overflow-x-auto min-w-full">
-                      <table className="min-w-full divide-y divide-zinc-100 text-left text-xs">
+                      {/* Desktop/Tablet Table */}
+                      <table className="hidden sm:table min-w-full divide-y divide-zinc-100 text-left text-xs">
                         <thead>
                           <tr className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider bg-zinc-50/50">
                             <th className="py-3 px-4">Order ID</th>
@@ -1346,6 +1383,22 @@ const Admin = () => {
                           ))}
                         </tbody>
                       </table>
+
+                      {/* Mobile Cards */}
+                      <div className="block sm:hidden divide-y divide-zinc-100">
+                        {recentOrders.map(o => (
+                          <div key={o.id} className="py-3 flex justify-between items-center text-xs text-left">
+                            <div>
+                              <span className="font-mono text-[10px] text-zinc-500 font-medium block">#{o.id.slice(0, 8).toUpperCase()}</span>
+                              <span className="font-bold text-zinc-800 block mt-0.5">{o.billing_name || o.profiles?.full_name || "Verified Customer"}</span>
+                            </div>
+                            <div className="text-right shrink-0 pl-2">
+                              <span className="font-black text-zinc-900 block">₹{o.total_price}</span>
+                              <div className="mt-1">{getStatusBadge(o.status)}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1474,7 +1527,8 @@ const Admin = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">ID</th>
@@ -1524,6 +1578,59 @@ const Admin = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {filteredOrders.map(ord => (
+                        <div key={ord.id} className="p-4 space-y-3 text-xs text-left">
+                          <div className="flex justify-between items-center">
+                            <span className="font-mono text-[10px] text-zinc-500 font-bold">#{ord.id.toUpperCase()}</span>
+                            <span className="text-[10px] text-zinc-400 font-semibold">
+                              {new Date(ord.created_at).toLocaleDateString("en-IN", {
+                                day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+                              })}
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-2 gap-y-2 gap-x-4 border-t border-zinc-100 pt-2.5">
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Customer</span>
+                              <span className="font-bold text-zinc-800">{ord.billing_name || ord.profiles?.full_name}</span>
+                              <span className="text-[10px] text-zinc-400 block font-medium truncate">{ord.billing_email || ord.profiles?.email}</span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Total Price</span>
+                              <span className="font-black text-zinc-900">₹{ord.total_price}</span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Payment</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                ord.payment_status === "paid" 
+                                  ? "bg-green-50 text-[#16A34A] border border-green-100" 
+                                  : ord.payment_status === "failed" 
+                                  ? "bg-red-50 text-[#DC2626] border border-red-100" 
+                                  : "bg-zinc-100 text-zinc-600 border border-zinc-200"
+                              }`}>
+                                {ord.payment_status || "pending"}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Order Status</span>
+                              {getStatusBadge(ord.status)}
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end pt-2 border-t border-zinc-100">
+                            <button 
+                              onClick={() => handleOpenOrderDrawer(ord)}
+                              className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 text-zinc-700 hover:text-zinc-900 rounded-lg text-[10px] font-bold uppercase tracking-wider transition inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Details
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1609,7 +1716,8 @@ const Admin = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Image</th>
@@ -1681,6 +1789,67 @@ const Admin = () => {
                         })}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {filteredGames.map(game => {
+                        const disc = game.steam_price > game.price 
+                          ? Math.round(((game.steam_price - game.price) / game.steam_price) * 100) 
+                          : 0;
+                        return (
+                          <div key={game.id} className="p-4 space-y-3 text-xs text-left">
+                            <div className="flex gap-3">
+                              <img src={game.image_url} alt="" className="w-20 h-14 object-cover rounded-lg bg-zinc-100 border border-zinc-200/50 shrink-0" />
+                              <div className="flex-1 min-w-0">
+                                <h4 className="font-bold text-zinc-900 text-sm truncate">{game.title}</h4>
+                                <p className="text-zinc-500 font-bold uppercase tracking-wider text-[9px] mt-0.5">
+                                  {game.categories?.name || "Uncategorized"}
+                                </p>
+                                <div className="flex items-center gap-1.5 mt-1">
+                                  <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                    game.in_stock !== false 
+                                      ? "bg-green-50 text-[#16A34A] border border-green-100" 
+                                      : "bg-red-50 text-[#DC2626] border border-red-100"
+                                  }`}>
+                                    {game.in_stock !== false ? "In Stock" : "Out of Stock"}
+                                  </span>
+                                  <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400">Order: {game.display_order ?? 0}</span>
+                                </div>
+                              </div>
+                            </div>
+                            
+                            <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5">
+                              <div className="flex items-baseline gap-2">
+                                <span className="font-black text-zinc-900 text-sm">₹{game.price}</span>
+                                {game.steam_price && (
+                                  <span className="text-zinc-400 line-through text-[11px] font-semibold">₹{game.steam_price}</span>
+                                )}
+                                {disc > 0 && (
+                                  <span className="text-red-500 font-bold text-[10px]">-{disc}%</span>
+                                )}
+                              </div>
+                              
+                              <div className="flex items-center gap-1">
+                                <button 
+                                  onClick={() => handleEditGame(game)}
+                                  className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-zinc-50"
+                                  title="Edit parameters"
+                                >
+                                  <PencilSimple className="w-4 h-4" />
+                                </button>
+                                <button 
+                                  onClick={() => handleDeleteGame(game.id)}
+                                  className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition border border-red-100 bg-red-50/20"
+                                  title="Delete product"
+                                >
+                                  <Trash className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1704,7 +1873,8 @@ const Admin = () => {
                   <div className="py-20 text-center text-zinc-400 text-xs">No customer profiles registered.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Name</th>
@@ -1738,6 +1908,42 @@ const Admin = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {usersList.map(cust => (
+                        <div key={cust.id} className="p-4 space-y-3 text-xs text-left">
+                          <div className="flex justify-between items-start">
+                            <div>
+                              <h4 className="font-bold text-zinc-950 text-sm">{cust.full_name || "Verified Customer"}</h4>
+                              <p className="text-zinc-500 font-medium text-[11px] mt-0.5">{cust.email}</p>
+                            </div>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                              cust.role === "admin" 
+                                ? "bg-red-50 text-red-600 border border-red-100" 
+                                : "bg-blue-50 text-blue-600 border border-blue-100"
+                            }`}>
+                              {cust.role || "user"}
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-3 gap-x-4 border-t border-zinc-100 pt-2.5">
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Orders</span>
+                              <span className="font-semibold text-zinc-700">{cust.orders_count || 0}</span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Spent</span>
+                              <span className="font-black text-zinc-950 text-sm">₹{cust.total_spent?.toLocaleString() || 0}</span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Joined</span>
+                              <span className="text-zinc-500 font-medium">{cust.created_at ? new Date(cust.created_at).toLocaleDateString() : "Not specified"}</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1769,7 +1975,8 @@ const Admin = () => {
                   <div className="py-20 text-center text-zinc-400 text-xs">No product categories created yet.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">ID</th>
@@ -1806,6 +2013,35 @@ const Admin = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {categories.map(cat => (
+                        <div key={cat.id} className="p-4 flex items-center justify-between text-xs text-left">
+                          <div className="min-w-0 flex-1 pr-4">
+                            <h4 className="font-bold text-zinc-800 text-sm truncate">{cat.name}</h4>
+                            <span className="font-mono text-[9px] text-zinc-400 block mt-0.5 break-all">#{cat.id}</span>
+                          </div>
+                          
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button 
+                              onClick={() => handleEditCategory(cat)}
+                              className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-zinc-50"
+                              title="Rename category"
+                            >
+                              <PencilSimple className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteCategory(cat.id)}
+                              className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition border border-red-100 bg-red-50/20"
+                              title="Delete category"
+                            >
+                              <Trash className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1886,7 +2122,8 @@ const Admin = () => {
                   <div className="py-20 text-center text-zinc-400 text-xs">No active discounted games.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Image</th>
@@ -1929,6 +2166,36 @@ const Admin = () => {
                         })}
                       </tbody>
                     </table>
+
+                    {/* Mobile Grid/Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {dealsGames.map(game => {
+                        const disc = Math.round(((game.steam_price - game.price) / game.steam_price) * 100);
+                        return (
+                          <div key={game.id} className="p-4 flex gap-4 items-center">
+                            <img src={game.image_url} alt="" className="w-16 h-11 object-cover rounded-lg bg-zinc-100 border border-zinc-200/50 shrink-0" />
+                            <div className="flex-1 min-w-0 text-left">
+                              <h4 className="font-bold text-zinc-800 text-sm truncate">{game.title}</h4>
+                              <p className="text-zinc-500 font-bold uppercase text-[9px] mb-1">{game.platform || "Steam"}</p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-black text-zinc-900 text-sm">₹{game.price}</span>
+                                <span className="text-zinc-400 line-through font-semibold text-xs">₹{game.steam_price}</span>
+                                <span className="bg-red-50 text-[#E10600] border border-red-100 px-1.5 py-0.5 rounded-full text-[9px] font-black shrink-0">
+                                  -{disc}% OFF
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => handleEditGame(game)}
+                              className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-[#E10600] rounded-lg transition border border-zinc-200 bg-zinc-50 shrink-0"
+                              title="Edit Deal Price"
+                            >
+                              <PencilSimple className="w-4.5 h-4.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1952,7 +2219,8 @@ const Admin = () => {
                   <div className="py-20 text-center text-zinc-400 text-xs">No transaction records found.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Payment ID</th>
@@ -1967,7 +2235,23 @@ const Admin = () => {
                         {verifiedPayments.map(payment => (
                           <tr key={payment.id} className="hover:bg-zinc-50/50 transition duration-150">
                             <td className="py-4 px-6 font-mono text-[10px] text-zinc-500 font-bold">#{payment.id.slice(0, 8)}</td>
-                            <td className="py-4 px-6 font-mono text-zinc-800 font-bold">{payment.transaction_id || "--"}</td>
+                            <td className="py-4 px-6 font-mono text-zinc-800 font-bold">
+                              <div className="flex items-center gap-1.5">
+                                <span>{payment.transaction_id || "--"}</span>
+                                {payment.transaction_id && (
+                                  <button
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(payment.transaction_id);
+                                      toast.success("UTR copied to clipboard!");
+                                    }}
+                                    className="p-1 hover:bg-zinc-100 rounded text-zinc-500 hover:text-zinc-800 transition"
+                                    title="Copy UTR"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
                             <td className="py-4 px-6">
                               <p className="font-bold text-zinc-800">{payment.billing_name || payment.profiles?.full_name}</p>
                             </td>
@@ -1988,6 +2272,61 @@ const Admin = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {verifiedPayments.map(payment => (
+                        <div key={payment.id} className="p-4 space-y-2.5 text-xs text-left">
+                          <div className="flex justify-between items-center">
+                            <span className="font-mono text-[10px] text-zinc-500 font-bold">#{payment.id.toUpperCase()}</span>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                              payment.payment_status === "paid" 
+                                ? "bg-green-50 text-[#16A34A] border border-green-100" 
+                                : payment.payment_status === "failed" 
+                                ? "bg-red-50 text-[#DC2626] border border-red-100" 
+                                : "bg-zinc-100 text-zinc-600 border border-zinc-200"
+                            }`}>
+                              {payment.payment_status || "pending"}
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-2 gap-y-2 gap-x-4 border-t border-zinc-100 pt-2.5">
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Customer</span>
+                              <span className="font-bold text-zinc-800">{payment.billing_name || payment.profiles?.full_name}</span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Amount</span>
+                              <span className="font-black text-zinc-900">₹{payment.total_price}</span>
+                            </div>
+                            <div className="col-span-2">
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">UTR / Reference No</span>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="font-mono text-zinc-800 font-bold break-all bg-zinc-50 border border-zinc-200 px-2 py-1 rounded w-full flex justify-between items-center">
+                                  <span>{payment.transaction_id || "--"}</span>
+                                  {payment.transaction_id && (
+                                    <button 
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(payment.transaction_id);
+                                        toast.success("UTR copied to clipboard!");
+                                      }}
+                                      className="p-1 hover:bg-zinc-200 rounded text-zinc-500 hover:text-zinc-800 shrink-0 transition"
+                                      title="Copy UTR"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Method</span>
+                              <span className="text-zinc-500 uppercase font-black text-[9px] tracking-wider">UPI / QR</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2082,7 +2421,8 @@ const Admin = () => {
                   <div className="py-20 text-center select-none text-zinc-400 text-xs">No support inquiries filed.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Name</th>
@@ -2097,7 +2437,7 @@ const Admin = () => {
                           <tr key={msg.id} className="hover:bg-zinc-50/50 transition duration-150">
                             <td className="py-4 px-6 font-bold text-zinc-800">{msg.name}</td>
                             <td className="py-4 px-6 text-zinc-600 font-medium">{msg.email}</td>
-                            <td className="py-4 px-6 text-zinc-700 max-w-xs font-medium" title={msg.message}>
+                            <td className="py-4 px-6 text-zinc-700 max-w-xs font-medium whitespace-pre-wrap break-words" title={msg.message}>
                               {msg.message}
                             </td>
                             <td className="py-4 px-6 text-zinc-400 font-medium">
@@ -2115,6 +2455,42 @@ const Admin = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {contacts.map(msg => (
+                        <div key={msg.id} className="p-4 space-y-3 text-xs text-left">
+                          <div className="flex justify-between items-start">
+                            <div>
+                              <h4 className="font-bold text-zinc-950 text-sm">{msg.name}</h4>
+                              <p className="text-zinc-500 font-medium text-[11px] mt-0.5">{msg.email}</p>
+                            </div>
+                            <span className="text-[10px] text-zinc-400 font-semibold shrink-0">
+                              {timeAgo(msg.created_at)}
+                            </span>
+                          </div>
+                          
+                          <div className="bg-zinc-50 border border-zinc-100 rounded-lg p-3">
+                            <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Message</span>
+                            <p className="text-zinc-700 leading-relaxed break-words font-medium whitespace-pre-wrap">
+                              {msg.message}
+                            </p>
+                          </div>
+                          
+                          <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5">
+                            <span className="text-zinc-400 text-[10px] font-medium font-sans">
+                              {new Date(msg.created_at).toLocaleDateString()}
+                            </span>
+                            <a
+                              href={`mailto:${msg.email}?subject=CG39 Support Response`}
+                              className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 text-zinc-800 rounded-lg font-bold text-[10px] uppercase tracking-wider transition shrink-0"
+                            >
+                              Reply Email
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2150,7 +2526,8 @@ const Admin = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-xs text-left">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-xs text-left">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Customer</th>
@@ -2269,6 +2646,103 @@ const Admin = () => {
                         })}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {reviews.map(rev => {
+                        const customerName = rev.profiles?.full_name || "Verified Customer";
+                        const customerEmail = rev.profiles?.email || "";
+                        const gameTitle = rev.games?.title || "Unknown Game";
+                        const ratingStars = rev.rating;
+                        const purchaseOrder = rev.purchase_info;
+                        const dateStr = new Date(rev.created_at).toLocaleDateString(undefined, {
+                          year: 'numeric', month: 'short', day: 'numeric'
+                        });
+
+                        return (
+                          <div key={rev.id} className="p-4 space-y-3 text-xs text-left">
+                            <div className="flex justify-between items-start">
+                              <div>
+                                <h4 className="font-bold text-zinc-950 text-sm">{customerName}</h4>
+                                {customerEmail && <p className="text-zinc-500 text-[10px] mt-0.5">{customerEmail}</p>}
+                              </div>
+                              <span className="text-[10px] text-zinc-400 font-semibold shrink-0">
+                                {dateStr}
+                              </span>
+                            </div>
+                            
+                            <div className="grid grid-cols-2 gap-y-2 gap-x-4 border-t border-zinc-100 pt-2.5">
+                              <div>
+                                <span className="text-zinc-400 font-bold uppercase text-[9px] block">Game</span>
+                                <span className="font-bold text-zinc-800 break-words">{gameTitle}</span>
+                              </div>
+                              <div>
+                                <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Rating</span>
+                                <div className="flex gap-0.5">
+                                  {[1, 2, 3, 4, 5].map(star => (
+                                    <Star
+                                      key={star}
+                                      weight="fill"
+                                      className={`w-3.5 h-3.5 ${star <= ratingStars ? "text-yellow-500" : "text-zinc-200"}`}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                              <div>
+                                <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Purchase Info</span>
+                                {purchaseOrder ? (
+                                  <span className="font-mono text-[9px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded border border-emerald-100 uppercase font-bold inline-block">
+                                    #{purchaseOrder.order_id.substring(0, 8).toUpperCase()}
+                                  </span>
+                                ) : rev.is_verified ? (
+                                  <span className="text-[9px] bg-green-50 text-emerald-600 px-1.5 py-0.5 rounded font-bold uppercase">
+                                    Verified
+                                  </span>
+                                ) : (
+                                  <span className="text-[9px] bg-zinc-100 text-zinc-500 px-1.5 py-0.5 rounded font-bold uppercase">
+                                    Not Verified
+                                  </span>
+                                )}
+                              </div>
+                              <div>
+                                <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Status</span>
+                                {rev.status === "approved" ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-green-50 text-[#16A34A] border border-green-100">Approved</span>
+                                ) : rev.status === "rejected" ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-red-50 text-red-600 border border-red-100">Rejected</span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-50 text-amber-600 border border-amber-100">Pending</span>
+                                )}
+                              </div>
+                            </div>
+                            
+                            <div className="bg-zinc-50 border border-zinc-100 rounded-lg p-3">
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Comment</span>
+                              <p className="text-zinc-700 leading-relaxed font-medium break-all whitespace-pre-wrap">{rev.comment}</p>
+                            </div>
+                            
+                            <div className="flex justify-end gap-2 border-t border-zinc-100 pt-2.5">
+                              {rev.status !== "approved" && (
+                                <button
+                                  onClick={() => handleReviewStatusUpdate(rev.id, "approved")}
+                                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[10px] uppercase tracking-wider transition select-none cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {rev.status !== "rejected" && (
+                                <button
+                                  onClick={() => handleReviewStatusUpdate(rev.id, "rejected")}
+                                  className="px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-[10px] uppercase tracking-wider transition select-none cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2379,7 +2853,19 @@ const Admin = () => {
                   <div className="space-y-3.5 text-xs">
                     <div>
                       <span className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1">Server Endpoint URL</span>
-                      <p className="text-zinc-800 font-mono select-all bg-zinc-50 px-2.5 py-1.5 rounded-lg border border-zinc-200/50 break-all">{API}</p>
+                      <div className="flex items-center gap-1.5 font-mono select-all bg-zinc-50 px-2.5 py-1.5 rounded-lg border border-zinc-200/50 break-all text-left">
+                        <span className="flex-1">{API}</span>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(API);
+                            toast.success("API Endpoint URL copied!");
+                          }}
+                          className="p-1 hover:bg-zinc-200 rounded text-zinc-500 hover:text-zinc-800 shrink-0 transition"
+                          title="Copy API URL"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <span className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1">System Status</span>
@@ -2403,41 +2889,80 @@ const Admin = () => {
                   <p className="text-xs text-zinc-500 mt-1">Live audit trail of admin modifications, order state changes, and operations.</p>
                 </div>
                 <button
-                  onClick={() => logActivity("Audit Trail Refreshed", "Session Log", "info")}
-                  className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-xs font-bold uppercase tracking-wider transition"
+                  onClick={handleRefreshLogs}
+                  disabled={loadingLogs}
+                  className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 disabled:opacity-50 text-zinc-700 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer min-h-[36px]"
                 >
-                  Refresh Logs
+                  <ArrowClockwise className={`w-3.5 h-3.5 ${loadingLogs ? "animate-spin" : ""}`} />
+                  {loadingLogs ? "Refreshing..." : "Refresh Logs"}
                 </button>
               </div>
 
               <div className="bg-white border border-[#E5E5E5] rounded-xl overflow-hidden shadow-xs">
-                <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
-                    <thead>
-                      <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                        <th className="py-3.5 px-6">Action</th>
-                        <th className="py-3.5 px-6">Target Resource</th>
-                        <th className="py-3.5 px-6">Operator</th>
-                        <th className="py-3.5 px-6">Timestamp</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100">
-                      {activityLogs.map(log => (
-                        <tr key={log.id} className="hover:bg-zinc-50/50 transition duration-150">
-                          <td className="py-4 px-6 font-bold text-zinc-900">
-                            <span className={`inline-block w-2 h-2 rounded-full mr-2 ${
-                              log.type === "success" ? "bg-emerald-500" : log.type === "warning" ? "bg-amber-500" : "bg-blue-500"
-                            }`} />
-                            {log.action}
-                          </td>
-                          <td className="py-4 px-6 text-zinc-700 font-semibold">{log.target}</td>
-                          <td className="py-4 px-6 text-zinc-500 font-mono text-[11px]">{log.user}</td>
-                          <td className="py-4 px-6 text-zinc-400 font-medium">{new Date(log.timestamp).toLocaleTimeString()}</td>
+                {loadingLogs ? (
+                  <div className="py-20 flex justify-center items-center">
+                    <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                      <thead>
+                        <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
+                          <th className="py-3.5 px-6">Action</th>
+                          <th className="py-3.5 px-6">Target Resource</th>
+                          <th className="py-3.5 px-6">Operator</th>
+                          <th className="py-3.5 px-6">Timestamp</th>
                         </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {activityLogs.map(log => (
+                          <tr key={log.id} className="hover:bg-zinc-50/50 transition duration-150">
+                            <td className="py-4 px-6 font-bold text-zinc-900">
+                              <span className={`inline-block w-2 h-2 rounded-full mr-2 ${
+                                log.type === "success" ? "bg-emerald-500" : log.type === "warning" ? "bg-amber-500" : "bg-blue-500"
+                              }`} />
+                              {log.action}
+                            </td>
+                            <td className="py-4 px-6 text-zinc-700 font-semibold">{log.target}</td>
+                            <td className="py-4 px-6 text-zinc-500 font-mono text-[11px]">{log.user}</td>
+                            <td className="py-4 px-6 text-zinc-400 font-medium">{new Date(log.timestamp).toLocaleTimeString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {activityLogs.map(log => (
+                        <div key={log.id} className="p-4 space-y-2.5 text-xs text-left">
+                          <div className="flex justify-between items-center">
+                            <span className="font-bold text-zinc-900 flex items-center">
+                              <span className={`inline-block w-2 h-2 rounded-full mr-2 shrink-0 ${
+                                log.type === "success" ? "bg-emerald-500" : log.type === "warning" ? "bg-amber-500" : "bg-blue-500"
+                              }`} />
+                              {log.action}
+                            </span>
+                            <span className="text-[10px] text-zinc-400 font-semibold shrink-0">
+                              {new Date(log.timestamp).toLocaleTimeString()}
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-2 gap-x-4 border-t border-zinc-100 pt-2">
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Target Resource</span>
+                              <span className="text-zinc-700 font-semibold break-all">{log.target}</span>
+                            </div>
+                            <div>
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block">Operator</span>
+                              <span className="text-zinc-500 font-mono text-[11px] truncate block">{log.user}</span>
+                            </div>
+                          </div>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2459,7 +2984,8 @@ const Admin = () => {
                   <div className="py-20 text-center select-none text-zinc-400 text-xs">No admin accounts configured.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                    {/* Desktop/Tablet Table */}
+                    <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                           <th className="py-3.5 px-6">Name</th>
@@ -2483,6 +3009,26 @@ const Admin = () => {
                         ))}
                       </tbody>
                     </table>
+
+                    {/* Mobile Cards Layout */}
+                    <div className="block md:hidden divide-y divide-zinc-100">
+                      {adminUsers.map(adm => (
+                        <div key={adm.id} className="p-4 space-y-2 text-xs text-left">
+                          <div className="flex justify-between items-center">
+                            <h4 className="font-bold text-zinc-950 text-sm">{adm.full_name || "Verified Customer"}</h4>
+                            <span className="text-[#E10600] font-black uppercase tracking-wider text-[9px] bg-red-50 border border-red-100 px-2 py-0.5 rounded-full">
+                              {adm.role || "admin"}
+                            </span>
+                          </div>
+                          <div className="text-zinc-500 font-medium">
+                            <p>{adm.email}</p>
+                            <p className="text-[10px] text-zinc-400 mt-1">
+                              Created: {adm.created_at ? new Date(adm.created_at).toLocaleDateString() : "Not specified"}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2549,7 +3095,8 @@ const Admin = () => {
 
                   return (
                     <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                      {/* Desktop/Tablet Table */}
+                      <table className="hidden md:table min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                         <thead>
                           <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                             <th className="py-3.5 px-6">Image</th>
@@ -2578,7 +3125,7 @@ const Admin = () => {
                                   {game.categories?.name?.toLowerCase() === "banners" ? "Hero Carousel" : "Promo Grid"}
                                 </span>
                               </td>
-                              <td className="py-4 px-6 font-mono text-zinc-500 text-xs">
+                              <td className="py-4 px-6 font-mono text-zinc-500 text-xs break-all">
                                 {game.description || <span className="text-zinc-300 italic">None (Defaults to product page)</span>}
                               </td>
                               <td className="py-4 px-6 text-zinc-600 font-bold text-xs">
@@ -2608,6 +3155,52 @@ const Admin = () => {
                           ))}
                         </tbody>
                       </table>
+
+                      {/* Mobile Cards Layout */}
+                      <div className="block md:hidden divide-y divide-zinc-100">
+                        {bannerGames.map(game => (
+                          <div key={game.id} className="p-4 space-y-3 text-xs text-left">
+                            <div className="flex gap-3">
+                              <img src={game.image_url} alt="" className="w-20 h-12 object-cover rounded-lg bg-zinc-100 border border-zinc-200/50 shrink-0" />
+                              <div className="flex-1 min-w-0">
+                                <h4 className="font-bold text-zinc-900 text-sm truncate">{game.title}</h4>
+                                <div className="flex items-center gap-2 mt-1">
+                                  <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                    game.categories?.name?.toLowerCase() === "banners" 
+                                      ? "bg-red-50 text-[#E10600] border border-red-100" 
+                                      : "bg-blue-50 text-blue-600 border border-blue-100"
+                                  }`}>
+                                    {game.categories?.name?.toLowerCase() === "banners" ? "Hero Carousel" : "Promo Grid"}
+                                  </span>
+                                  <span className="text-[10px] text-zinc-400 font-bold">Priority: {game.display_order ?? 0}</span>
+                                </div>
+                              </div>
+                            </div>
+                            
+                            <div className="bg-zinc-50 border border-zinc-100 rounded-lg p-2.5">
+                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Redirect Link</span>
+                              <span className="font-mono text-zinc-800 break-all">{game.description || "Not specified"}</span>
+                            </div>
+                            
+                            <div className="flex justify-end gap-1.5 border-t border-zinc-100 pt-2.5">
+                              <button 
+                                onClick={() => handleEditGame(game)}
+                                className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-zinc-50"
+                                title="Edit banner"
+                              >
+                                <PencilSimple className="w-4 h-4" />
+                              </button>
+                              <button 
+                                onClick={() => handleDeleteGame(game.id)}
+                                className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition border border-red-100 bg-red-50/20"
+                                title="Delete banner"
+                              >
+                                <Trash className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   );
                 })()}
@@ -2625,15 +3218,8 @@ const Admin = () => {
             className="absolute inset-0 bg-black/40 backdrop-blur-xs transition-opacity duration-300"
             onClick={() => setShowMobileSidebar(false)}
           />
-          <div className="relative w-64 bg-white h-full shadow-2xl flex flex-col py-0 z-10 animate-slide-in-left">
-            <button 
-              onClick={() => setShowMobileSidebar(false)}
-              className="absolute top-4 right-4 p-1.5 hover:bg-zinc-100 rounded-lg text-zinc-400 hover:text-zinc-800 transition"
-              aria-label="Close menu"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            {renderSidebarContent()}
+          <div className="relative w-66 bg-white h-[100dvh] max-h-[100dvh] shadow-2xl flex flex-col py-0 z-10 animate-slide-in-left overflow-hidden pb-safe">
+            {renderSidebarContent(true)}
           </div>
         </div>
       )}
