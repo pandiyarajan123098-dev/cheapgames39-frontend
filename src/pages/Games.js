@@ -100,6 +100,7 @@ const Games = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+  const [retryTrigger, setRetryTrigger] = useState(0);
 
   // Sync inputs locally to avoid sluggish typing before committing to URL
   const [localSearch, setLocalSearch] = useState(searchVal);
@@ -134,11 +135,14 @@ const Games = () => {
     loadPlatforms();
   }, []);
 
-  /* ================= FETCH PAGINATED GAMES ================= */
+  /* ================= FETCH PAGINATED GAMES WITH CANCELLATION ================= */
   useEffect(() => {
+    const controller = new AbortController();
+
     const loadGames = async () => {
       try {
         setLoading(true);
+        setError("");
         const res = await axios.get(`${API}/api/games`, {
           params: {
             page: pageVal,
@@ -150,19 +154,31 @@ const Games = () => {
             maxPrice: maxPriceVal,
             minSteamPrice: minSteamPriceVal,
             sortBy: sortByVal
-          }
+          },
+          signal: controller.signal
         });
         setAllGames(res.data?.games || []);
-        setTotalGamesCount(res.data?.total || 0);
+        setTotalGamesCount(res.data?.total !== undefined ? res.data.total : (res.data?.games?.length || 0));
+        setError("");
       } catch (err) {
+        if (axios.isCancel(err) || err.name === "CanceledError" || err.code === "ERR_CANCELED") {
+          // Request was cancelled due to a rapid filter change or unmount, ignore
+          return;
+        }
         console.error("Games page fetch error:", err);
-        setError("Failed to load catalog games");
+        setError("Failed to load catalog games. Please check your connection and try again.");
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
     loadGames();
-  }, [pageVal, searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal]);
+
+    return () => {
+      controller.abort();
+    };
+  }, [pageVal, searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal, retryTrigger]);
 
   /* ================= URL FILTER MUTATOR ================= */
   const handleFilterChange = (keyOrObject, value) => {
@@ -599,8 +615,8 @@ const Games = () => {
           </div>
 
           <div className="text-[#A1A1AA] text-xs uppercase tracking-wider font-bold shrink-0 hidden md:block select-none">
-            {!loading && (
-              <span>{filteredGames.length} {filteredGames.length === 1 ? "game" : "games"} available</span>
+            {!loading && !error && (
+              <span>{totalGamesCount} {totalGamesCount === 1 ? "game" : "games"} available</span>
             )}
           </div>
         </div>
@@ -755,8 +771,8 @@ const Games = () => {
 
         {/* Mobile results header */}
         <div className="text-[#A1A1AA] text-xs uppercase tracking-wider font-extrabold mb-4 block md:hidden select-none px-1">
-          {!loading && (
-            <span>{filteredGames.length} {filteredGames.length === 1 ? "game" : "games"} found</span>
+          {!loading && !error && (
+            <span>{totalGamesCount} {totalGamesCount === 1 ? "game" : "games"} found</span>
           )}
         </div>
 
@@ -782,13 +798,25 @@ const Games = () => {
 
         {/* ERROR STATE */}
         {error && !loading && (
-          <div className="text-center text-red-500 py-16 bg-[#141414] border border-white/8 rounded-2xl">
-            <p className="text-lg font-bold">{error}</p>
+          <div className="text-center py-16 bg-[#141414] border border-white/8 rounded-3xl max-w-lg mx-auto p-8 my-8 select-none">
+            <div className="bg-red-500/10 border border-red-500/20 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+              <RotateCcw className="w-7 h-7 text-[#E10600]" />
+            </div>
+            <h3 className="text-xl font-bold text-white mb-2 uppercase tracking-tight">Failed to load catalog games</h3>
+            <p className="text-gray-400 text-xs mb-6 uppercase tracking-wider leading-relaxed">
+              We encountered an issue retrieving game listings. Please check your network and try again.
+            </p>
+            <button
+              onClick={() => setRetryTrigger(prev => prev + 1)}
+              className="bg-[#E10600] hover:bg-[#ff1a13] text-white px-6 py-3 rounded-xl font-bold uppercase text-xs tracking-wider transition active:scale-[0.98] min-h-[44px]"
+            >
+              Try Again
+            </button>
           </div>
         )}
 
         {/* GRID OF PAGINATED GAMES */}
-        {!loading && paginatedGames.length > 0 && (
+        {!loading && !error && paginatedGames.length > 0 && (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 mb-16">
             {paginatedGames.map((game) => (
               <GameCard key={game.id} game={game} />
@@ -797,12 +825,12 @@ const Games = () => {
         )}
 
         {/* EMPTY STATE */}
-        {!loading && paginatedGames.length === 0 && !error && (
+        {!loading && !error && paginatedGames.length === 0 && (
           <div className="text-center py-20 bg-[#0d0d0d] border border-white/8 rounded-3xl p-8 max-w-lg mx-auto shadow-xl select-none">
             <div className="bg-[#FAFAFA] border border-[#E5E5E5] w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 shadow-sm">
               <Search className="w-7 h-7 text-[#E10600]" />
             </div>
-            <h3 className="text-2xl font-bold mb-2 uppercase tracking-tight text-white">NO GAMES FOUND</h3>
+            <h3 className="text-2xl font-bold mb-2 uppercase tracking-tight text-white">0 GAMES AVAILABLE</h3>
             <p className="text-gray-400 text-xs mb-6 uppercase tracking-wider max-w-xs mx-auto leading-normal">
               Try another search phrase or adjust your category and pricing filter thresholds.
             </p>

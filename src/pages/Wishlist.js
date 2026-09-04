@@ -123,13 +123,14 @@ const Wishlist = () => {
       }
     };
 
-    if (wishlist.length === 0 && !authLoading && user) {
+    if (wishlist.length === 0 && !authLoading && user && suggestedGames.length === 0) {
       fetchSuggestions();
     }
     return () => {
       active = false;
     };
-  }, [wishlist, authLoading, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wishlist.length, authLoading, user, suggestedGames.length]);
 
   /* ── Guest redirect ── */
   useEffect(() => {
