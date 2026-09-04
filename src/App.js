@@ -165,7 +165,7 @@ function App() {
                   <Route path="/wishlist" element={<SafeRoute label="Unable to load wishlist"><Wishlist /></SafeRoute>} />
                   <Route path="/offers" element={<SafeRoute label="Unable to load offers"><Offers /></SafeRoute>} />
                   <Route path="/contact" element={<SafeRoute label="Unable to load contact"><Contact /></SafeRoute>} />
-                  <Route path="/admin" element={<AdminRoute />} />
+                  <Route path="/admin" element={<SafeRoute label="Unable to load admin"><AdminRoute /></SafeRoute>} />
                   <Route path="/privacy" element={<SafeRoute label="Unable to load page"><Privacy /></SafeRoute>} />
                   <Route path="/terms" element={<SafeRoute label="Unable to load page"><Terms /></SafeRoute>} />
                   <Route path="/faq" element={<SafeRoute label="Unable to load FAQ"><FAQ /></SafeRoute>} />

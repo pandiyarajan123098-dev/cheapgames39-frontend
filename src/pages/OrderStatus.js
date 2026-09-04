@@ -33,6 +33,7 @@ import {
 import { FaWhatsapp } from "react-icons/fa";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { getWhatsAppOrderUrl } from "../utils/whatsapp";
+import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -400,27 +401,33 @@ const OrderStatus = () => {
                 <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 shadow-xl flex flex-col gap-5">
                   <h2 className="text-xs font-black uppercase tracking-widest text-zinc-400 select-none">Products</h2>
                   <div className="flex flex-col gap-3">
-                    {order.order_items?.map((item) => (
-                      <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
-                        {item.games?.image_url && (
-                          <img
-                            src={item.games.image_url}
-                            alt={item.games.title}
-                            className="w-12 h-16 object-cover rounded-lg shrink-0"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <h4 className="text-xs font-bold text-white truncate leading-tight">{item.games?.title}</h4>
-                          {item.games?.genre && (
-                            <span className="text-[9px] text-zinc-600 uppercase tracking-wider font-bold block mt-0.5">{item.games.genre}</span>
+                    {order.order_items?.map((item) => {
+                      const platName = item.platform_name || item.games?.platforms?.name || item.games?.platform;
+                      return (
+                        <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
+                          {item.games?.image_url && (
+                            <img
+                              src={item.games.image_url}
+                              alt={item.games.title}
+                              className="w-12 h-16 object-cover rounded-lg shrink-0"
+                            />
                           )}
-                          <p className="text-[10px] text-zinc-500 mt-1 font-bold">Qty: {item.quantity}</p>
+                          <div className="flex-1 min-w-0">
+                            <h4 className="text-xs font-bold text-white truncate leading-tight">{item.games?.title}</h4>
+                            <div className="flex items-center gap-2 mt-1">
+                              <PlatformBadge platform={platName} showName={true} className="scale-75 origin-left text-zinc-400" />
+                              <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                                {item.product_type || getPlatformAccountType(platName)}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-zinc-500 mt-0.5 font-bold">Qty: {item.quantity}</p>
+                          </div>
+                          <div className="text-right select-none shrink-0">
+                            <span className="text-xs font-extrabold text-white block">₹{(item.price * item.quantity).toLocaleString()}</span>
+                          </div>
                         </div>
-                        <div className="text-right select-none shrink-0">
-                          <span className="text-xs font-extrabold text-white block">₹{(item.price * item.quantity).toLocaleString()}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {/* Financial summary */}

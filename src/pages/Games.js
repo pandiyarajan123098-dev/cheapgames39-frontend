@@ -62,7 +62,7 @@ import { Breadcrumbs } from "../components/Breadcrumbs";
 const API = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
 const LIMIT = 12; // 12 items fills 4-column and 3-column grids perfectly!
 
-const PLATFORM_OPTIONS = [
+const FALLBACK_PLATFORMS = [
   "Steam",
   "Epic Games",
   "PlayStation",
@@ -78,6 +78,11 @@ const PLATFORM_OPTIONS = [
 const Games = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [platforms, setPlatforms] = useState([]);
+
+  const platformsList = useMemo(() => {
+    return platforms.map(p => p.name);
+  }, [platforms]);
 
   // Extract filters from URL query parameters (URL STATE SYNCHRONIZATION)
   const searchVal = searchParams.get("search") || "";
@@ -114,6 +119,19 @@ const Games = () => {
       }
     };
     loadCategories();
+  }, []);
+
+  /* ================= FETCH PLATFORMS ONCE ================= */
+  useEffect(() => {
+    const loadPlatforms = async () => {
+      try {
+        const res = await axios.get(`${API}/api/platforms`);
+        setPlatforms(res.data || []);
+      } catch (err) {
+        console.error("Platforms fetch error:", err);
+      }
+    };
+    loadPlatforms();
   }, []);
 
   /* ================= FETCH PAGINATED GAMES ================= */
@@ -628,7 +646,7 @@ const Games = () => {
               aria-label="Filter by Platform"
             >
               <option value="">All Platforms</option>
-              {PLATFORM_OPTIONS.map((plat) => (
+              {platformsList.map((plat) => (
                 <option key={plat} value={plat}>{plat}</option>
               ))}
             </select>
@@ -899,7 +917,7 @@ const Games = () => {
                   aria-label="Select Platform"
                 >
                   <option value="">All Platforms</option>
-                  {PLATFORM_OPTIONS.map((plat) => (
+                  {platformsList.map((plat) => (
                     <option key={plat} value={plat}>{plat}</option>
                   ))}
                 </select>

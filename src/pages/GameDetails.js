@@ -30,7 +30,7 @@ import {
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { notify } from "../utils/notify";
-import steamLogo from "../assets/steam.png";
+import { PlatformBadge, getPlatformAccountType, getPlatformLogo } from "../components/PlatformBadge";
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FaWhatsapp } from "react-icons/fa";
@@ -119,6 +119,12 @@ const GameDetails = () => {
   const fetchGame = useCallback(async () => {
     try {
       const res = await axios.get(`${API}/games/${id}`);
+      if (res.data?.is_platform_locked) {
+        setGame(res.data);
+        setError("PLATFORM_LOCKED");
+        setLoading(false);
+        return;
+      }
       if (res.data.in_stock === false) {
         toast.error("This game is out of stock");
         navigate("/games");
@@ -129,6 +135,8 @@ const GameDetails = () => {
     } catch (err) {
       console.error("Fetch game error:", err);
       setError("GAME NOT FOUND");
+    } finally {
+      setLoading(false);
     }
   }, [id, navigate]);
 
@@ -495,6 +503,37 @@ const GameDetails = () => {
     );
   }
 
+  /* ================= LOCKED PLATFORM STATE ================= */
+  if (error === "PLATFORM_LOCKED" || (game && game.is_platform_locked)) {
+    const platName = game?.locked_platform_name || game?.platforms?.name || game?.platform || "Platform";
+    return (
+      <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans flex items-center justify-center">
+        <div className="max-w-md w-full bg-[#111111] border border-white/10 rounded-2xl p-8 sm:p-10 text-center shadow-2xl flex flex-col items-center gap-6 select-none animate-page-section">
+          <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-[#E00000]">
+            <Lock className="w-8 h-8" weight="bold" />
+          </div>
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-[#E00000] text-[10px] font-black uppercase tracking-widest mb-1">
+              Platform Unavailable
+            </div>
+            <h1 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight">
+              {platName} is currently unavailable
+            </h1>
+            <p className="text-xs text-zinc-400 font-medium leading-relaxed">
+              This platform is temporarily unavailable. Please check back later or explore other available games across our active catalog.
+            </p>
+          </div>
+          <Link
+            to="/games"
+            className="w-full flex items-center justify-center gap-2 bg-[#E00000] hover:bg-[#c40000] text-white py-3.5 rounded-xl text-xs font-bold uppercase tracking-wider transition min-h-[44px]"
+          >
+            Browse Available Games
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   /* ================= ERROR STATE ================= */
   if (error || !game) {
     return (
@@ -562,9 +601,9 @@ const GameDetails = () => {
             <div className="bg-[#111111] border border-white/8 rounded-xl p-4 flex items-center justify-between select-none">
               <div className="flex flex-col">
                 <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider">Platform format</span>
-                <span className="text-xs font-bold text-white mt-0.5">Steam Digital Coordinates</span>
+                <span className="text-xs font-bold text-white mt-0.5">{game.platforms?.name || game.platform || "Steam"} Digital Coordinates</span>
               </div>
-              <img src={steamLogo} alt="Steam" className="h-5 opacity-80 object-contain" />
+              <img src={getPlatformLogo(game.platforms?.name || game.platform)} alt={game.platforms?.name || game.platform || "Steam"} className="h-5 opacity-80 object-contain" />
             </div>
           </div>
 
@@ -625,7 +664,7 @@ const GameDetails = () => {
             <div className="grid grid-cols-2 gap-3 max-w-md select-none">
               <div className="flex items-center gap-2 bg-[#111111] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
                 <Gamepad2 className="w-4 h-4 text-[#E00000] shrink-0" />
-                <span className="font-bold">PC / Steam Account</span>
+                <span className="font-bold">PC / {getPlatformAccountType(game.platforms?.name || game.platform)}</span>
               </div>
               <div className="flex items-center gap-2 bg-[#111111] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
                 <Zap className="w-4 h-4 text-[#E00000] shrink-0" />
@@ -719,25 +758,25 @@ const GameDetails = () => {
 
               {/* Fast Gaming Access */}
               <div className="space-y-1.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Fast Gaming Access</h4>
-                <p className="text-sm text-zinc-700 leading-relaxed">Get your purchased Steam gaming access quickly after payment confirmation. No physical delivery — everything is delivered digitally.</p>
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Fast Digital Access</h4>
+                <p className="text-sm text-zinc-700 leading-relaxed">Get your purchased {game.platforms?.name || game.platform || "gaming"} access quickly after payment confirmation. No physical delivery — everything is delivered digitally.</p>
                 <ul className="space-y-1.5 mt-2">
                   <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Typical delivery within 5–30 minutes</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Steam account access delivered digitally</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>{game.platforms?.account_type_label || getPlatformAccountType(game.platforms?.name || game.platform)} access delivered digitally</span></li>
                   <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Delivery through WhatsApp / email</span></li>
                   <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>24/7 order processing</span></li>
                 </ul>
               </div>
 
-              {/* Steam Gaming Access */}
+              {/* Platform Gaming Access */}
               <div className="space-y-1.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Steam Gaming Access</h4>
-                <p className="text-sm text-zinc-700 leading-relaxed">Get access to the Steam games listed on our store at affordable prices. Each product clearly specifies the type of access provided.</p>
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">{game.platforms?.name || game.platform || "Platform"} Gaming Access</h4>
+                <p className="text-sm text-zinc-700 leading-relaxed">Get access to {game.title} on {game.platforms?.name || game.platform || "your platform"} at affordable pricing. Each product clearly specifies the type of access provided.</p>
                 <ul className="space-y-1.5 mt-2">
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Steam account-based gaming access</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>{game.platforms?.account_type_label || getPlatformAccountType(game.platforms?.name || game.platform)} access</span></li>
                   <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Game-specific access as mentioned in the product</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Login details provided after payment verification</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Product instructions included where required</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Login credentials provided after payment verification</span></li>
+                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Platform setup instructions included</span></li>
                 </ul>
               </div>
 
@@ -823,7 +862,11 @@ const GameDetails = () => {
             <div className="space-y-4 text-xs">
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-zinc-500 uppercase font-bold">Platform</span>
-                <span className="text-zinc-900 font-medium">{game.platform || "PC (Steam)"}</span>
+                <PlatformBadge platform={game.platforms?.name || game.platform} showName={true} className="text-zinc-900 font-medium" />
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-zinc-500 uppercase font-bold">Product Type</span>
+                <span className="text-zinc-900 font-bold uppercase tracking-wider text-[11px] text-[#E00000]">{game.platforms?.account_type_label || getPlatformAccountType(game.platforms?.name || game.platform)}</span>
               </div>
               {game.categories?.name && (
                 <div className="flex justify-between items-center py-0.5">
@@ -833,7 +876,7 @@ const GameDetails = () => {
               )}
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-zinc-500 uppercase font-bold">Delivery format</span>
-                <span className="text-zinc-900 font-medium">Digital Coordinates</span>
+                <span className="text-zinc-900 font-medium">Digital Account Credentials</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-zinc-500 uppercase font-bold">Availability</span>
@@ -848,28 +891,28 @@ const GameDetails = () => {
           {/* How it Works Activation Timeline */}
           <div className="md:col-span-7 bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-8">
             <h3 className="text-lg font-bold uppercase tracking-wide mb-6 flex items-center gap-2 select-none">
-              <Gamepad2 className="w-5 h-5 text-[#E00000]" /> Steam Setup & Activation
+              <Gamepad2 className="w-5 h-5 text-[#E00000]" /> {game.platforms?.name || game.platform || "Platform"} Setup & Activation
             </h3>
             <div className="relative pl-6 border-l border-white/5 space-y-6 text-xs text-zinc-300">
               <div className="relative flex flex-col gap-0.5">
                 <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">1</span>
-                <span className="font-bold text-white uppercase">Download Steam app</span>
-                <span className="text-zinc-400">Install the official Steam desktop client on your Windows gaming PC.</span>
+                <span className="font-bold text-white uppercase">Download {game.platforms?.launcher_name || game.platforms?.name || game.platform || "Platform"} App</span>
+                <span className="text-zinc-400">Install the official {game.platforms?.launcher_name || game.platforms?.name || game.platform || "Platform"} app / desktop client.</span>
               </div>
               <div className="relative flex flex-col gap-0.5">
                 <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">2</span>
                 <span className="font-bold text-white uppercase">Log in using credentials</span>
-                <span className="text-zinc-400">Enter the Steam account credentials shared in your delivery coordinates.</span>
+                <span className="text-zinc-400">Enter the {game.platforms?.name || game.platform} account credentials shared in your order delivery details.</span>
               </div>
               <div className="relative flex flex-col gap-0.5">
                 <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">3</span>
                 <span className="font-bold text-white uppercase">Install your game</span>
-                <span className="text-zinc-400">Locate the game inside your Steam library and download all files.</span>
+                <span className="text-zinc-400">Locate {game.title} inside your {game.platforms?.launcher_name || game.platforms?.name || game.platform} library and download all files.</span>
               </div>
               <div className="relative flex flex-col gap-0.5">
                 <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">4</span>
-                <span className="font-bold text-white uppercase">Switch Steam to Offline</span>
-                <span className="text-zinc-400">Enter Offline Mode on Steam client to enjoy uninterrupted offline gameplay.</span>
+                <span className="font-bold text-white uppercase">Switch client to Offline</span>
+                <span className="text-zinc-400">Enter Offline Mode on {game.platforms?.launcher_name || game.platforms?.name || game.platform} client to enjoy uninterrupted offline gameplay.</span>
               </div>
             </div>
           </div>
@@ -898,7 +941,7 @@ const GameDetails = () => {
             
             <div className="mt-8 border-t border-white/5 pt-4 select-none">
               <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider block mb-1">Specs Requirements</span>
-              <p className="text-xs text-zinc-400">Hardware specs are not provided. Please refer to Steam Store listings.</p>
+              <p className="text-xs text-zinc-400">Hardware specs are not provided. Please refer to official {game.platforms?.name || game.platform} Store listings.</p>
             </div>
           </div>
         </section>

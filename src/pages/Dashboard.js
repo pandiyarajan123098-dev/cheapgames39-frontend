@@ -29,7 +29,8 @@ import {
 } from "@phosphor-icons/react";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FaWhatsapp } from "react-icons/fa";
-import { getWhatsAppOrderUrl } from "../utils/whatsapp";
+import { getWhatsAppOrderUrl, WHATSAPP_SUPPORT_NUMBER } from "../utils/whatsapp";
+import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -309,7 +310,16 @@ export default function Dashboard() {
                         )}
                         <div className="flex-1 min-w-0">
                           <h4 className="text-xs font-bold text-white truncate">{previewLabel}</h4>
-                          <p className="text-[10px] text-zinc-500 mt-0.5">{itemCount} item{itemCount !== 1 ? "s" : ""}</p>
+                          <div className="flex items-center gap-2 mt-1">
+                            {ord.order_items?.[0] && (
+                              <PlatformBadge
+                                platform={ord.order_items[0].platform_name || ord.order_items[0].games?.platforms?.name || ord.order_items[0].games?.platform}
+                                showName={true}
+                                className="scale-75 origin-left text-zinc-400"
+                              />
+                            )}
+                            <span className="text-[10px] text-zinc-500">{itemCount} item{itemCount !== 1 ? "s" : ""}</span>
+                          </div>
                         </div>
                         <div className="text-right shrink-0">
                           <span className="text-[10px] text-zinc-500 block">Total</span>
@@ -575,7 +585,7 @@ export default function Dashboard() {
               <button
                 onClick={() => {
                   const msg = `Hi CG39 support, I need help with my account (${user?.email}).`;
-                  window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`, "_blank");
+                  window.open(`https://wa.me/${WHATSAPP_SUPPORT_NUMBER}?text=${encodeURIComponent(msg)}`, "_blank");
                 }}
                 className="flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition shrink-0 min-h-[44px]"
                 aria-label="Contact support via WhatsApp"

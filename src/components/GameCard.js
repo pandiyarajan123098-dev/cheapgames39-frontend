@@ -6,7 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { useWishlist } from "../context/WishlistContext";
 import { notify } from "../utils/notify";
 import { AddToCartButton } from "./AddToCartButton";
-import steamIcon from "../assets/steam.png";
+import { PlatformBadge, getPlatformAccountType } from "./PlatformBadge";
 
 let globalStaggerCount = 0;
 let globalStaggerTimeout = null;
@@ -63,6 +63,8 @@ export const GameCard = ({ game, onWishlistRemove }) => {
       observer.disconnect();
     };
   }, []);
+
+  if (!game) return null;
 
   /* ================= SAFE VALUES ================= */
   const steamPrice = typeof game?.steam_price === "number" ? game.steam_price : 0;
@@ -154,8 +156,8 @@ export const GameCard = ({ game, onWishlistRemove }) => {
         </button>
 
         {/* PLATFORM BADGE */}
-        <div className="cg39-platform-badge" title="Platform Supported">
-          <img src={steamIcon} alt="Steam Logo" className="w-4 h-4 object-contain" />
+        <div className="cg39-platform-badge" title={`Platform: ${game?.platforms?.name || game?.platform || "Game Platform"}`}>
+          <PlatformBadge platform={game?.platforms?.name || game?.platform} showName={false} imgSize="w-3.5 h-3.5" />
         </div>
 
         {/* GAME COVER IMAGE */}
@@ -174,15 +176,21 @@ export const GameCard = ({ game, onWishlistRemove }) => {
       {/* CARD CONTENT */}
       <div className="cg39-card-content">
         
-        {/* CATEGORY */}
-        <p className="cg39-card-category">
-          {categoryName}
-        </p>
+        {/* CATEGORY & PLATFORM BADGE */}
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="cg39-card-category truncate">{categoryName}</span>
+          <PlatformBadge platform={game?.platforms?.name || game?.platform} showName={true} className="scale-90 origin-right text-[10px]" />
+        </div>
 
         {/* TITLE */}
         <h3 className="cg39-card-title group-hover:text-[#E00000] transition-colors duration-200">
           {game?.title}
         </h3>
+
+        {/* ACCOUNT TYPE */}
+        <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider mb-2">
+          {getPlatformAccountType(game?.platforms?.name || game?.platform)}
+        </p>
 
         {/* PRICE BLOCK */}
         <div className="cg39-price-block">

@@ -165,7 +165,20 @@ export const CartProvider = ({ children }) => {
             title,
             price,
             steam_price,
-            image_url
+            image_url,
+            platform,
+            platform_id,
+            platforms (
+              id,
+              name,
+              slug,
+              logo_url,
+              account_type_label
+            ),
+            category_id,
+            categories (
+              name
+            )
           )
         `)
         .eq("user_id", user.id);

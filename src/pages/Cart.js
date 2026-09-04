@@ -18,6 +18,7 @@ import {
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import axios from "axios";
+import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FaWhatsapp } from "react-icons/fa";
@@ -209,12 +210,17 @@ const Cart = () => {
                     <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 min-w-0 h-full">
                       
                       <div className="space-y-1.5 min-w-0">
-                        <span className="text-[10px] text-[#E00000] font-black uppercase tracking-widest block select-none">
-                          {item.games?.categories?.name || "PC Game"}
-                        </span>
+                        <div className="flex items-center flex-wrap gap-2 text-[10px] uppercase font-black tracking-widest select-none">
+                          <span className="text-[#E00000]">{item.games?.categories?.name || "PC Game"}</span>
+                          <span className="text-zinc-500 font-normal">·</span>
+                          <PlatformBadge platform={item.games?.platforms?.name || item.games?.platform} showName={true} className="text-zinc-400 font-bold uppercase tracking-widest scale-90 origin-left" />
+                        </div>
                         <h3 className="text-base sm:text-lg font-extrabold text-white truncate leading-tight">
                           {item.games?.title}
                         </h3>
+                        <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider">
+                          {getPlatformAccountType(item.games?.platforms?.name || item.games?.platform)}
+                        </p>
 
                         {/* Prices row */}
                         <div className="flex items-center gap-2 select-none">

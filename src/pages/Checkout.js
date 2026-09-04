@@ -28,6 +28,7 @@ import {
 import OrderProcessingLoader from "../components/OrderProcessingLoader";
 import { FaWhatsapp } from "react-icons/fa";
 import { getWhatsAppOrderUrl, WHATSAPP_SUPPORT_NUMBER } from "../utils/whatsapp";
+import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
 
 const API_BASE = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 const WHATSAPP_NUMBER = WHATSAPP_SUPPORT_NUMBER;
@@ -57,6 +58,7 @@ const Checkout = () => {
   const [transactionId, setTransactionId] = useState("");
   const [purchasedGameIds, setPurchasedGameIds] = useState([]);
   const [copied, setCopied] = useState(false);
+  const [utrError, setUtrError] = useState("");
  
   // Store Settings state
   const [storeSettings, setStoreSettings] = useState({
@@ -73,7 +75,17 @@ const Checkout = () => {
     billing_phone: "",
   });
 
-  const idempotencyKey = useRef(generateUUID());
+  const getIdempotencyKey = () => {
+    let key = sessionStorage.getItem("cg39_checkout_idempotency_key");
+    if (!key) {
+      key = generateUUID();
+      sessionStorage.setItem("cg39_checkout_idempotency_key", key);
+    }
+    return key;
+  };
+  const idempotencyKey = useRef(getIdempotencyKey());
+  const isSubmittingOrder = useRef(false);
+  const isConfirmingPayment = useRef(false);
 
   // Restore state from sessionStorage or URL query params on mount (Refresh Safety)
   useEffect(() => {
@@ -190,6 +202,8 @@ const Checkout = () => {
   ========================================= */
   const handleCreateOrder = async (e) => {
     e.preventDefault();
+    if (isSubmittingOrder.current) return;
+    isSubmittingOrder.current = true;
 
     if (!user || !accessToken) {
       toast.error("Please login first to proceed");
@@ -307,6 +321,7 @@ const Checkout = () => {
     } finally {
       setLoading(false);
       setOrderCreating(false); // ← always stop loader on error too
+      isSubmittingOrder.current = false;
     }
   };
 
@@ -314,38 +329,52 @@ const Checkout = () => {
      STEP 2: SUBMIT PAYMENT
   ========================================= */
   const handleConfirmPayment = async () => {
-    if (!transactionId || transactionId.trim().length < 8) {
-      toast.error("Please enter a valid UPI Transaction ID (min 8 characters)");
+    setUtrError("");
+    const normalized = transactionId.trim();
+    const regex = /^[a-zA-Z0-9]{8,35}$/;
+    if (!transactionId || !regex.test(normalized)) {
+      setUtrError("Please enter a valid alphanumeric transaction ID (8 to 35 characters)");
+      toast.error("Please enter a valid payment reference.");
       return;
     }
+
+    if (isConfirmingPayment.current) return;
+    isConfirmingPayment.current = true;
 
     try {
       setLoading(true);
 
       const res = await axios.put(
         `${API_BASE}/orders/${orderId}`,
-        { transaction_id: transactionId.trim() },
+        { transaction_id: normalized },
         {
           headers: { Authorization: `Bearer ${accessToken}` },
         }
       );
 
-      setServerOrder(res.data);
+      toast.success("Payment reference submitted successfully.");
+
+      // Re-fetch order details from backend to ensure state consistency
+      const refreshRes = await axios.get(`${API_BASE}/orders/${orderId}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+
+      setServerOrder(refreshRes.data);
       setStep(3);
       sessionStorage.setItem("cg39_checkout_step", "3");
 
       // WhatsApp notification with complete order details
       const orderPayload = {
         ...(serverOrder || {}),
-        ...(res.data || {}),
+        ...(refreshRes.data || {}),
         id: orderId,
-        total_price: res.data?.total_price || serverOrder?.total_price || payableAmount,
-        transaction_id: transactionId.trim(),
-        billing_name: res.data?.billing_name || serverOrder?.billing_name || formData.billing_name,
-        billing_email: res.data?.billing_email || serverOrder?.billing_email || formData.billing_email,
-        billing_phone: res.data?.billing_phone || serverOrder?.billing_phone || formData.billing_phone,
-        order_items: (res.data?.order_items && res.data.order_items.length > 0)
-          ? res.data.order_items
+        total_price: refreshRes.data?.total_price || serverOrder?.total_price || payableAmount,
+        transaction_id: normalized,
+        billing_name: refreshRes.data?.billing_name || serverOrder?.billing_name || formData.billing_name,
+        billing_email: refreshRes.data?.billing_email || serverOrder?.billing_email || formData.billing_email,
+        billing_phone: refreshRes.data?.billing_phone || serverOrder?.billing_phone || formData.billing_phone,
+        order_items: (refreshRes.data?.order_items && refreshRes.data.order_items.length > 0)
+          ? refreshRes.data.order_items
           : (serverOrder?.order_items && serverOrder.order_items.length > 0)
           ? serverOrder.order_items
           : []
@@ -354,10 +383,26 @@ const Checkout = () => {
       const waUrl = getWhatsAppOrderUrl(orderPayload);
       window.open(waUrl, "_blank");
     } catch (error) {
-      const errMsg = error.response?.data?.error || "Failed to submit transaction details";
+      const errResponse = error.response?.data;
+      let errMsg = "Unable to submit your payment reference right now. Please try again.";
+      if (errResponse) {
+        if (errResponse.code === "DUPLICATE_TRANSACTION_ID") {
+          errMsg = "This payment reference has already been submitted.";
+          setUtrError("This payment reference has already been submitted.");
+        } else if (errResponse.code === "INVALID_TRANSACTION_ID") {
+          errMsg = "Please enter a valid payment reference.";
+          setUtrError("Please enter a valid alphanumeric transaction ID (8 to 35 characters)");
+        } else if (errResponse.message) {
+          errMsg = errResponse.message;
+          setUtrError(errResponse.message);
+        }
+      } else if (error.message) {
+        errMsg = error.message;
+      }
       toast.error(errMsg);
     } finally {
       setLoading(false);
+      isConfirmingPayment.current = false;
     }
   };
 
@@ -366,7 +411,8 @@ const Checkout = () => {
     sessionStorage.removeItem("cg39_checkout_step");
     sessionStorage.removeItem("cg39_checkout_order_id");
     sessionStorage.removeItem("cg39_checkout_game_ids");
-    idempotencyKey.current = generateUUID();
+    sessionStorage.removeItem("cg39_checkout_idempotency_key");
+    idempotencyKey.current = getIdempotencyKey();
     setStep(1);
     setOrderId(null);
     setServerOrder(null);
@@ -636,19 +682,27 @@ const Checkout = () => {
 
                 {/* Items loop list */}
                 <div className="flex flex-col gap-3 max-h-72 overflow-y-auto pr-1">
-                  {cart.map((item) => (
-                    <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
-                      {item.games?.image_url && (
-                        <img
-                          src={item.games.image_url}
-                          alt={item.games.title}
-                          className="w-12 h-16 object-cover rounded-lg shrink-0"
-                        />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <h4 className="text-xs font-bold truncate text-white leading-tight">{item.games?.title}</h4>
-                        <p className="text-[10px] text-zinc-500 mt-1 select-none font-bold">Qty: {item.quantity}</p>
-                      </div>
+                  {cart.map((item) => {
+                    const plat = item.platform_name || item.games?.platforms?.name || item.games?.platform;
+                    return (
+                      <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
+                        {item.games?.image_url && (
+                          <img
+                            src={item.games.image_url}
+                            alt={item.games.title}
+                            className="w-12 h-16 object-cover rounded-lg shrink-0"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <h4 className="text-xs font-bold truncate text-white leading-tight">{item.games?.title}</h4>
+                          <div className="flex items-center gap-1 mt-0.5 scale-90 origin-left">
+                            <PlatformBadge platform={plat} showName={true} className="text-zinc-500 font-bold" />
+                          </div>
+                          <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider mt-0.5">
+                            {getPlatformAccountType(plat)}
+                          </p>
+                          <p className="text-[9px] text-zinc-600 mt-0.5 select-none font-bold">Qty: {item.quantity}</p>
+                        </div>
                       <div className="text-right select-none">
                         <span className="text-xs font-extrabold text-white block">₹{(item.games?.price || 0) * item.quantity}</span>
                         {item.games?.steam_price && item.games.steam_price > item.games.price && (
@@ -656,7 +710,8 @@ const Checkout = () => {
                         )}
                       </div>
                     </div>
-                  ))}
+                  );
+                })}
                 </div>
 
                 <div className="border-t border-white/5 pt-4 flex flex-col gap-2.5 text-xs select-none">
@@ -777,13 +832,18 @@ const Checkout = () => {
                     <label className="block text-xs uppercase tracking-widest text-zinc-500 font-bold mb-2 select-none">Transaction / UTR Number</label>
                     <input
                       type="text"
-                      maxLength={16}
+                      maxLength={35}
                       placeholder="Enter 12-digit transaction ID"
                       value={transactionId}
                       onChange={(e) => setTransactionId(e.target.value)}
                       className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl px-4 py-3.5 text-center text-sm font-mono tracking-widest uppercase focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/30 outline-none text-[#111111] transition placeholder-[#AAAAAA]"
                       style={{ height: "48px" }}
                     />
+                    {utrError && (
+                      <p className="text-[11px] text-red-500 font-bold mt-1.5 select-none text-center">
+                        {utrError}
+                      </p>
+                    )}
                   </div>
 
                   <div className="pt-2 flex gap-4 select-none">
@@ -804,7 +864,7 @@ const Checkout = () => {
                       {loading ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                          <span>Submitting...</span>
+                          <span>Submitting payment reference...</span>
                         </>
                       ) : (
                         <span>Submit Payment Reference</span>
@@ -847,24 +907,33 @@ const Checkout = () => {
                 </div>
 
                 <div className="border-t border-white/5 pt-4 flex flex-col gap-3 max-h-60 overflow-y-auto pr-1">
-                  {(serverOrder?.order_items || cart).map((item) => (
-                    <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
-                      {item.games?.image_url && (
-                        <img
-                          src={item.games.image_url}
-                          alt={item.games.title}
-                          className="w-10 h-14 object-cover rounded-lg shrink-0"
-                        />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <h4 className="text-xs font-bold truncate text-white leading-tight">{item.games?.title}</h4>
-                        <p className="text-[10px] text-zinc-500 mt-1 font-bold">Qty: {item.quantity}</p>
-                      </div>
+                  {(serverOrder?.order_items || cart).map((item) => {
+                    const plat = item.platform_name || item.games?.platforms?.name || item.games?.platform;
+                    return (
+                      <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
+                        {item.games?.image_url && (
+                          <img
+                            src={item.games.image_url}
+                            alt={item.games.title}
+                            className="w-10 h-14 object-cover rounded-lg shrink-0"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <h4 className="text-xs font-bold truncate text-white leading-tight">{item.games?.title}</h4>
+                          <div className="flex items-center gap-1 mt-0.5 scale-90 origin-left">
+                            <PlatformBadge platform={plat} showName={true} className="text-zinc-500 font-bold" />
+                          </div>
+                          <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider mt-0.5">
+                            {getPlatformAccountType(plat)}
+                          </p>
+                          <p className="text-[9px] text-zinc-600 mt-0.5 select-none font-bold">Qty: {item.quantity}</p>
+                        </div>
                       <div className="text-right">
                         <span className="text-xs font-extrabold text-white block">₹{(item.games?.price || 0) * item.quantity}</span>
                       </div>
                     </div>
-                  ))}
+                  );
+                })}
                 </div>
               </div>
             </div>

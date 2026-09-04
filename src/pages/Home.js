@@ -258,26 +258,57 @@ const Home = () => {
   };
 
   // Compute game sections based on actual data
+  // 1. TODAY'S DEALS: High price deals listed first
   const bestDealsGames = useMemo(() => {
-    // Sort by popularity (display_order) first among games that have a real discount
     return [...games]
       .filter(g => g.in_stock !== false && g.steam_price > g.price && !isBannerGame(g))
       .sort((a, b) => {
-        const orderA = a.display_order || 999;
-        const orderB = b.display_order || 999;
-        return orderA - orderB; // lower display_order = more popular = shown first
+        const priceA = parseFloat(a.price) || 0;
+        const priceB = parseFloat(b.price) || 0;
+        if (priceB !== priceA) {
+          return priceB - priceA; // High sale price first
+        }
+        const steamA = parseFloat(a.steam_price) || 0;
+        const steamB = parseFloat(b.steam_price) || 0;
+        return steamB - steamA; // Higher MRP / Steam price secondary
       })
       .slice(0, 5);
   }, [games]);
 
+  // 2. TRENDING NOW: Most Played games listed
   const featuredGames = useMemo(() => {
-    // Always prefer the most popular games (lowest display_order)
-    const sorted = [...games]
+    const mostPlayedKeywords = [
+      "grand theft auto v",
+      "red dead redemption 2",
+      "black myth wukong",
+      "cyberpunk 2077",
+      "elden ring",
+      "ghost of tsushima",
+      "god of war",
+      "witcher 3",
+      "spider-man",
+      "sekiro",
+      "call of duty",
+      "battlefield"
+    ];
+
+    const getMostPlayedRank = (game) => {
+      const title = (game.title || "").toLowerCase();
+      for (let i = 0; i < mostPlayedKeywords.length; i++) {
+        if (title.includes(mostPlayedKeywords[i])) {
+          return i;
+        }
+      }
+      return (game.display_order || 999) + 50;
+    };
+
+    return [...games]
       .filter(g => g.in_stock !== false && !isBannerGame(g))
-      .sort((a, b) => (a.display_order || 999) - (b.display_order || 999));
-    return sorted.slice(0, 5);
+      .sort((a, b) => getMostPlayedRank(a) - getMostPlayedRank(b))
+      .slice(0, 5);
   }, [games]);
 
+  // 3. BEST SELLING GAMES: Order by display_order (GTA 5 #1, RDR 2 #2, etc.)
   const trendingGames = useMemo(() => {
     return [...games]
       .filter(g => g.in_stock !== false && !isBannerGame(g))
@@ -682,123 +713,46 @@ const Home = () => {
     );
   };
 
-  // Compact Promotional Deal Grid (High Contrast, Translucent Price Container & 100% Legibility)
+  // Compact Promotional Deal Grid (High Contrast 6-Game Steam Grid)
   const renderDealBanners = () => {
-    const promoBanners = games.filter(g => g.categories?.name?.toLowerCase() === "promo banners");
+    const promoBannersFromDb = games.filter(g => g.categories?.name?.toLowerCase() === "promo banners");
 
-    if (promoBanners.length > 0) {
-      return (
-        <section className="py-3 px-4 sm:px-6 max-w-7xl mx-auto w-full select-none mb-8">
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
-            {promoBanners.slice(0, 6).map((banner) => (
-              <div
-                key={banner.id}
-                onClick={() => {
-                  if (banner.description && banner.description.startsWith("/")) {
-                    navigate(banner.description);
-                  } else {
-                    navigate(`/game/${banner.id}`);
-                  }
-                }}
-                className="relative overflow-hidden rounded-[16px] sm:rounded-[20px] border border-[#222222] h-[95px] xs:h-[110px] sm:h-[135px] md:h-[155px] cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]"
-              >
-                <img 
-                  src={banner.image_url} 
-                  alt={banner.title} 
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            ))}
-          </div>
-        </section>
-      );
-    }
-
-    const promoCards = [
-      {
-        title: "XBOX",
-        discount: "-90%",
-        discountBg: "bg-[#96F30E] text-black", // Lime green block
-        bg: "bg-[#101010] border-[#222222] hover:border-[#96F30E]/50",
-        logo: FaXbox,
-        logoColor: "text-[#96F30E]",
-        path: "/games?search=xbox"
-      },
-      {
-        title: "SEAL PASS",
-        discount: "SAVE MORE NOW!",
-        discountBg: "bg-gradient-to-r from-[#D0006E] to-[#800040] text-white text-[8px] xs:text-[9px] font-extrabold uppercase rounded-full shadow-sm border border-[#FF3399]/20",
-        bg: "bg-gradient-to-br from-[#4A154B] to-[#1E0620] border-[#5A255B]/40 hover:border-[#D0006E]/50",
-        logo: Tag,
-        logoColor: "text-white/40",
-        path: "/games?search=seal"
-      },
-      {
-        title: "Spotify Premium",
-        discount: "-60%",
-        discountBg: "bg-white text-black",
-        bg: "bg-[#1AA34A] border-[#22C55E]/30 hover:border-[#1ED760]/60",
-        logo: FaSpotify,
-        logoColor: "text-white",
-        path: "/games?search=spotify"
-      },
-      {
-        title: "YouTube Premium",
-        discount: "-60%",
-        discountBg: "bg-[#1D4ED8] text-white text-[9px] xs:text-[10px] px-2.5 py-0.5 rounded-full font-bold", // Blue pill
-        bg: "bg-gradient-to-br from-[#1E293B] to-[#0F172A] border-[#334155]/50 hover:border-[#EF4444]/40",
-        logo: FaYoutube,
-        logoColor: "text-[#FF0000]",
-        path: "/games?search=youtube"
-      },
-      {
-        title: "PlayStation",
-        discount: "-70%",
-        discountBg: "bg-white text-[#003087] text-[10px] xs:text-xs font-black px-3.5 py-1 rounded-full", // Oval white pill
-        bg: "bg-[#003087] border-[#0043C0]/40 hover:border-[#0070D1]/60",
-        logo: FaPlaystation,
-        logoColor: "text-white",
-        path: "/games?search=playstation"
-      },
-      {
-        title: "STEAM ACCOUNTS SALE",
-        discount: "-80%",
-        discountBg: "bg-[#4c6c2b] text-[#a1f13b] text-[10px] xs:text-xs font-black px-2 py-0.5 rounded", // Dark green block with lime text
-        bg: "bg-gradient-to-br from-[#171a21] to-[#1b2838] border-[#2a475e]/40 hover:border-[#66c0f4]/40",
-        logo: FaSteam,
-        logoColor: "text-[#66c0f4]",
-        path: "/games?product_type=account"
-      }
+    const defaultPromoBanners = [
+      { id: "promo-1", title: "Forza Horizon 6", image_url: "/banners/forza_horizon_6.jpg", description: "/games?search=Forza" },
+      { id: "promo-2", title: "007 First Light", image_url: "/banners/007_first_light.jpg", description: "/games?search=007" },
+      { id: "promo-3", title: "Resident Evil Requiem", image_url: "/banners/resident_evil_requiem.jpg", description: "/games?search=Resident" },
+      { id: "promo-4", title: "Crimson Desert", image_url: "/banners/crimson_desert.jpg", description: "/games?search=Crimson" },
+      { id: "promo-5", title: "Marvel's Spider-Man 2", image_url: "/banners/spiderman_2.jpg", description: "/games?search=Spider-Man" },
+      { id: "promo-6", title: "Black Myth: Wukong", image_url: "/banners/black_myth_wukong.jpg", description: "/games?search=Wukong" }
     ];
+
+    const activePromoList = promoBannersFromDb.length > 0 ? promoBannersFromDb.slice(0, 6) : defaultPromoBanners;
 
     return (
       <section className="py-3 px-4 sm:px-6 max-w-7xl mx-auto w-full select-none mb-8">
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
-          {promoCards.map((card, idx) => {
-            const Icon = card.logo;
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
+          {activePromoList.map((banner, idx) => {
+            const targetPath = (banner.description && banner.description.startsWith("/")) 
+              ? banner.description 
+              : defaultPromoBanners[idx]?.description || "/games";
+            const imageUrl = banner.image_url || defaultPromoBanners[idx]?.image_url;
+
             return (
               <div
-                key={idx}
-                onClick={() => navigate(card.path)}
-                className={`relative overflow-hidden rounded-[16px] sm:rounded-[20px] border ${card.bg} h-[95px] xs:h-[110px] sm:h-[135px] md:h-[155px] flex flex-col justify-between p-2.5 xs:p-3 sm:p-4 md:p-5 cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] group`}
+                key={banner.id || idx}
+                onClick={() => navigate(targetPath)}
+                className="relative overflow-hidden rounded-[14px] sm:rounded-[20px] border border-[#222222] bg-zinc-900 aspect-[16/9] min-h-[95px] sm:min-h-[135px] cursor-pointer shadow-md transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] group"
               >
-                {/* Logo Container (No text overlay) */}
-                <div className="flex items-center">
-                  {Icon && <Icon className={`w-5 h-5 xs:w-6 xs:h-6 sm:w-7 sm:h-7 shrink-0 ${card.logoColor}`} />}
-                </div>
-
-                {/* Bottom Discount */}
-                <div className="flex items-center mt-auto">
-                  {card.discountBg.startsWith("bg-") ? (
-                    <span className={`${card.discountBg} font-black text-[9px] xs:text-[11px] sm:text-xs md:text-sm px-1.5 xs:px-2 sm:px-2.5 py-0.5 xs:py-1 rounded shadow-sm`}>
-                      {card.discount}
-                    </span>
-                  ) : (
-                    <span className={card.discountBg}>
-                      {card.discount}
-                    </span>
-                  )}
-                </div>
+                <img 
+                  src={imageUrl} 
+                  alt={banner.title || "Steam Game Promo"} 
+                  onError={(e) => {
+                    if (defaultPromoBanners[idx]?.image_url && e.target.src !== defaultPromoBanners[idx].image_url) {
+                      e.target.src = defaultPromoBanners[idx].image_url;
+                    }
+                  }}
+                  className="w-full h-full object-cover group-hover:brightness-105 transition-all duration-300"
+                />
               </div>
             );
           })}
@@ -860,7 +814,7 @@ const Home = () => {
       <section className="py-8 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto">
           <SectionHeader 
-            eyebrow="Staff Picks" 
+            eyebrow="Most Played" 
             title="Trending" 
             accent="Now" 
             action="Browse Catalog" 
