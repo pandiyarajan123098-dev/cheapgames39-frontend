@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
+import { toast } from "sonner";
 
 const CartContext = createContext();
 
@@ -18,11 +19,17 @@ export const CartProvider = ({ children }) => {
   const [loading, setLoading] = useState(false);
 
   // Helper to fetch latest games from DB to validate pricing/stale items
-  const fetchLatestGamesMap = async () => {
+  const fetchLatestGamesMap = async (gameIds) => {
     try {
-      const { data, error } = await supabase
+      if (gameIds && gameIds.length === 0) return {};
+      let query = supabase
         .from("games")
         .select("id, title, price, steam_price, image_url");
+      
+      if (gameIds && gameIds.length > 0) {
+        query = query.in("id", gameIds);
+      }
+      const { data, error } = await query;
       if (error) throw error;
       const map = {};
       data.forEach(g => {
@@ -73,7 +80,6 @@ export const CartProvider = ({ children }) => {
   const fetchCart = useCallback(async () => {
     try {
       setLoading(true);
-      const latestGames = await fetchLatestGamesMap();
 
       if (!user) {
         // Guest user: read from localStorage
@@ -86,6 +92,9 @@ export const CartProvider = ({ children }) => {
             localCart = [];
           }
         }
+
+        const guestGameIds = localCart.map(item => item.game_id).filter(Boolean);
+        const latestGames = await fetchLatestGamesMap(guestGameIds);
 
         // Refresh prices & filter out stale games
         if (latestGames) {
@@ -156,7 +165,20 @@ export const CartProvider = ({ children }) => {
             title,
             price,
             steam_price,
-            image_url
+            image_url,
+            platform,
+            platform_id,
+            platforms (
+              id,
+              name,
+              slug,
+              logo_url,
+              account_type_label
+            ),
+            category_id,
+            categories (
+              name
+            )
           )
         `)
         .eq("user_id", user.id);
@@ -165,27 +187,21 @@ export const CartProvider = ({ children }) => {
 
       let verifiedCart = data || [];
 
-      // Filter out stale games & sync prices
-      if (latestGames) {
-        const staleItemIds = [];
-        verifiedCart = verifiedCart
-          .map(item => {
-            const liveGame = latestGames[item.game_id];
-            if (!liveGame) {
-              staleItemIds.push(item.id);
-              return null;
-            }
-            return {
-              ...item,
-              games: liveGame // Always use DB price
-            };
-          })
-          .filter(Boolean);
+      // Filter out stale games & sync prices directly from joined details
+      const staleItemIds = [];
+      verifiedCart = verifiedCart
+        .map(item => {
+          if (!item.games) {
+            staleItemIds.push(item.id);
+            return null; // Stale/deleted game
+          }
+          return item;
+        })
+        .filter(Boolean);
 
-        // Delete stale cart items from database in background
-        if (staleItemIds.length > 0) {
-          supabase.from("cart").delete().in("id", staleItemIds).then(() => {});
-        }
+      // Delete stale cart items from database in background
+      if (staleItemIds.length > 0) {
+        supabase.from("cart").delete().in("id", staleItemIds).then(() => {});
       }
 
       setCart(verifiedCart);
@@ -202,70 +218,151 @@ export const CartProvider = ({ children }) => {
     fetchCart();
   }, [fetchCart]);
 
+  useEffect(() => {
+    const handleStorageChange = (e) => {
+      if (e.key === "cg39_cart_sync" || e.key === "cg39_guest_cart") {
+        fetchCart();
+      }
+    };
+    window.addEventListener("storage", handleStorageChange);
+    return () => window.removeEventListener("storage", handleStorageChange);
+  }, [fetchCart]);
+
   /* =====================================================
      ================= ADD TO CART =======================
   ===================================================== */
 
-  const addToCart = async (game_id, quantity = 1) => {
+  const addToCart = async (game_id, quantity = 1, game = null) => {
+    // Capture current state for potential rollback
+    const prevCart = [...cart];
+    const prevCartCount = cartCount;
+
+    // Construct the optimistic item
+    let resolvedGame = game;
+    if (!resolvedGame) {
+      const existingInCart = cart.find(item => item.game_id === game_id);
+      if (existingInCart?.games) {
+        resolvedGame = existingInCart.games;
+      } else {
+        resolvedGame = { id: game_id, title: "Game Details", price: 0, steam_price: 0 };
+      }
+    }
+
+    // Update the local cart state instantly
+    let updatedCart = [...cart];
+    const existingIndex = updatedCart.findIndex(item => item.game_id === game_id);
+
+    if (existingIndex > -1) {
+      updatedCart[existingIndex] = {
+        ...updatedCart[existingIndex],
+        quantity: updatedCart[existingIndex].quantity + quantity
+      };
+    } else {
+      updatedCart.push({
+        id: `opt-${Date.now()}-${Math.random()}`,
+        game_id,
+        quantity,
+        games: resolvedGame
+      });
+    }
+
+    // Set optimistic UI state instantly
+    setCart(updatedCart);
+    setCartCount(updatedCart.reduce((sum, item) => sum + item.quantity, 0));
+    updateAbandonedCartTracking(updatedCart);
+
+    // If guest: update localStorage and resolve
     if (!user) {
-      // Guest Cart implementation
-      const localCartRaw = localStorage.getItem("cg39_guest_cart");
-      let localCart = [];
-      if (localCartRaw) {
-        try {
-          localCart = JSON.parse(localCartRaw);
-        } catch (e) {}
-      }
-
-      const existingIndex = localCart.findIndex(item => item.game_id === game_id);
-      if (existingIndex > -1) {
-        localCart[existingIndex].quantity += quantity;
-      } else {
-        // Fetch the game item locally or temporarily populate to refresh on render
-        localCart.push({
-          id: `guest-${Date.now()}-${Math.random()}`,
-          game_id,
-          quantity,
-          games: null // Will be populated dynamically during fetchCart
-        });
-      }
-
-      localStorage.setItem("cg39_guest_cart", JSON.stringify(localCart));
-      await fetchCart();
-      return;
+      localStorage.setItem("cg39_guest_cart", JSON.stringify(updatedCart));
+      localStorage.setItem("cg39_cart_sync", Date.now().toString());
+      return Promise.resolve();
     }
 
-    try {
-      // Check if already exists in DB
-      const { data: existing } = await supabase
-        .from("cart")
-        .select("id, quantity")
-        .eq("user_id", user.id)
-        .eq("game_id", game_id)
-        .maybeSingle();
-
-      if (existing) {
-        const { error } = await supabase
+    // Asynchronous Background Sync
+    const syncDatabase = async () => {
+      try {
+        const { data: existing, error: checkError } = await supabase
           .from("cart")
-          .update({ quantity: existing.quantity + quantity })
-          .eq("id", existing.id);
+          .select("id, quantity")
+          .eq("user_id", user.id)
+          .eq("game_id", game_id)
+          .maybeSingle();
 
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from("cart").insert({
-          user_id: user.id,
-          game_id,
-          quantity,
-        });
+        if (checkError) throw checkError;
 
-        if (error) throw error;
+        if (existing) {
+          const { error } = await supabase
+            .from("cart")
+            .update({ quantity: existing.quantity + quantity })
+            .eq("id", existing.id);
+          if (error) throw error;
+        } else {
+          // Attempt insert
+          const { error } = await supabase.from("cart").insert({
+            user_id: user.id,
+            game_id,
+            quantity,
+          });
+          if (error) {
+            // Handle unique constraint conflict (race condition)
+            if (error.code === "23505" || error.message?.includes("unique")) {
+              const { data: retryExisting } = await supabase
+                .from("cart")
+                .select("id, quantity")
+                .eq("user_id", user.id)
+                .eq("game_id", game_id)
+                .maybeSingle();
+              if (retryExisting) {
+                await supabase
+                  .from("cart")
+                  .update({ quantity: retryExisting.quantity + quantity })
+                  .eq("id", retryExisting.id);
+              }
+            } else {
+              throw error;
+            }
+          }
+        }
+
+        // Successfully synced
+        localStorage.setItem("cg39_cart_sync", Date.now().toString());
+
+        // Quietly fetch actual DB data to replace temporary IDs with database IDs
+        const { data: verifiedCart, error: fetchError } = await supabase
+          .from("cart")
+          .select(`
+            id,
+            quantity,
+            game_id,
+            games (
+              id,
+              title,
+              price,
+              steam_price,
+              image_url
+            )
+          `)
+          .eq("user_id", user.id);
+
+        if (!fetchError && verifiedCart) {
+          setCart(verifiedCart);
+          setCartCount(verifiedCart.reduce((sum, item) => sum + item.quantity, 0));
+          updateAbandonedCartTracking(verifiedCart);
+        }
+      } catch (err) {
+        console.error("Background cart sync failed:", err.message);
+        // Rollback state
+        setCart(prevCart);
+        setCartCount(prevCartCount);
+        updateAbandonedCartTracking(prevCart);
+        toast.error("Couldn't add this game. Please try again.");
       }
+    };
 
-      await fetchCart();
-    } catch (error) {
-      console.error("Add to cart error:", error.message);
-      throw error;
-    }
+    // Trigger sync in the background
+    syncDatabase();
+
+    return Promise.resolve();
   };
 
   /* =====================================================
@@ -278,6 +375,21 @@ export const CartProvider = ({ children }) => {
       return;
     }
 
+    const prevCart = [...cart];
+    const prevCartCount = cartCount;
+
+    // Optimistic state update
+    const updatedCart = cart.map(item => {
+      if (item.id === cart_id) {
+        return { ...item, quantity };
+      }
+      return item;
+    });
+
+    setCart(updatedCart);
+    setCartCount(updatedCart.reduce((sum, item) => sum + item.quantity, 0));
+    updateAbandonedCartTracking(updatedCart);
+
     if (!user) {
       // Guest local update
       const localCartRaw = localStorage.getItem("cg39_guest_cart");
@@ -287,25 +399,34 @@ export const CartProvider = ({ children }) => {
         if (idx > -1) {
           localCart[idx].quantity = quantity;
           localStorage.setItem("cg39_guest_cart", JSON.stringify(localCart));
-          await fetchCart();
+          localStorage.setItem("cg39_cart_sync", Date.now().toString());
         }
       }
-      return;
+      return Promise.resolve();
     }
 
-    try {
-      const { error } = await supabase
-        .from("cart")
-        .update({ quantity })
-        .eq("id", cart_id);
+    // Background database update
+    const syncUpdate = async () => {
+      try {
+        const { error } = await supabase
+          .from("cart")
+          .update({ quantity })
+          .eq("id", cart_id);
 
-      if (error) throw error;
+        if (error) throw error;
 
-      await fetchCart();
-    } catch (error) {
-      console.error("Update cart error:", error.message);
-      throw error;
-    }
+        localStorage.setItem("cg39_cart_sync", Date.now().toString());
+      } catch (error) {
+        console.error("Update cart error:", error.message);
+        setCart(prevCart);
+        setCartCount(prevCartCount);
+        updateAbandonedCartTracking(prevCart);
+        toast.error("Failed to update item quantity. Please try again.");
+      }
+    };
+
+    syncUpdate();
+    return Promise.resolve();
   };
 
   /* =====================================================
@@ -313,6 +434,16 @@ export const CartProvider = ({ children }) => {
   ===================================================== */
 
   const removeFromCart = async (cart_id) => {
+    const prevCart = [...cart];
+    const prevCartCount = cartCount;
+
+    // Optimistic state update
+    const updatedCart = cart.filter(item => item.id !== cart_id);
+
+    setCart(updatedCart);
+    setCartCount(updatedCart.reduce((sum, item) => sum + item.quantity, 0));
+    updateAbandonedCartTracking(updatedCart);
+
     if (!user) {
       // Guest local remove
       const localCartRaw = localStorage.getItem("cg39_guest_cart");
@@ -320,24 +451,33 @@ export const CartProvider = ({ children }) => {
         let localCart = JSON.parse(localCartRaw);
         localCart = localCart.filter(item => item.id !== cart_id);
         localStorage.setItem("cg39_guest_cart", JSON.stringify(localCart));
-        await fetchCart();
+        localStorage.setItem("cg39_cart_sync", Date.now().toString());
       }
-      return;
+      return Promise.resolve();
     }
 
-    try {
-      const { error } = await supabase
-        .from("cart")
-        .delete()
-        .eq("id", cart_id);
+    // Background database update
+    const syncRemove = async () => {
+      try {
+        const { error } = await supabase
+          .from("cart")
+          .delete()
+          .eq("id", cart_id);
 
-      if (error) throw error;
+        if (error) throw error;
 
-      await fetchCart();
-    } catch (error) {
-      console.error("Remove cart error:", error.message);
-      throw error;
-    }
+        localStorage.setItem("cg39_cart_sync", Date.now().toString());
+      } catch (error) {
+        console.error("Remove cart error:", error.message);
+        setCart(prevCart);
+        setCartCount(prevCartCount);
+        updateAbandonedCartTracking(prevCart);
+        toast.error("Failed to remove item. Please try again.");
+      }
+    };
+
+    syncRemove();
+    return Promise.resolve();
   };
 
   /* =====================================================
@@ -347,6 +487,7 @@ export const CartProvider = ({ children }) => {
   const clearCart = async () => {
     if (!user) {
       localStorage.removeItem("cg39_guest_cart");
+      localStorage.setItem("cg39_cart_sync", Date.now().toString());
       setCart([]);
       setCartCount(0);
       updateAbandonedCartTracking([]);
@@ -359,6 +500,7 @@ export const CartProvider = ({ children }) => {
         .delete()
         .eq("user_id", user.id);
 
+      localStorage.setItem("cg39_cart_sync", Date.now().toString());
       setCart([]);
       setCartCount(0);
       updateAbandonedCartTracking([]);
@@ -380,6 +522,7 @@ export const CartProvider = ({ children }) => {
         let localCart = JSON.parse(localCartRaw);
         localCart = localCart.filter(item => !gameIds.includes(item.game_id));
         localStorage.setItem("cg39_guest_cart", JSON.stringify(localCart));
+        localStorage.setItem("cg39_cart_sync", Date.now().toString());
         await fetchCart();
       }
       return;
@@ -394,6 +537,7 @@ export const CartProvider = ({ children }) => {
 
       if (error) throw error;
 
+      localStorage.setItem("cg39_cart_sync", Date.now().toString());
       await fetchCart();
     } catch (error) {
       console.error("Remove game items from cart error:", error.message);

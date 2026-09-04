@@ -12,12 +12,20 @@ import "swiper/css/pagination";
 import "swiper/css/effect-fade";
 
 const FEATURED_TITLES = [
-  { key: "resident evil 4", tagline: "SURVIVE THE HORROR" },
-  { key: "grand theft auto v", tagline: "LOS SANTOS AWAITS" },
-  { key: "red dead redemption 2", tagline: "OUTLAWS FOR LIFE" },
-  { key: "cyberpunk 2077", tagline: "NIGHT CITY NEVER SLEEPS" },
-  { key: "elden ring", tagline: "RISE, TARNISHED" },
-  { key: "forza horizon 5", tagline: "RACE WITHOUT LIMITS" }
+  { key: "grand theft auto v",              tagline: "LOS SANTOS AWAITS" },
+  { key: "red dead redemption 2",           tagline: "OUTLAWS FOR LIFE" },
+  { key: "cyberpunk 2077",                  tagline: "NIGHT CITY NEVER SLEEPS" },
+  { key: "elden ring",                      tagline: "RISE, TARNISHED" },
+  { key: "god of war ragnarok",             tagline: "THE END OF ALL THINGS" },
+  { key: "god of war",                      tagline: "BE A GOD" },
+  { key: "the witcher 3",                   tagline: "THE WORLD NEEDS A WITCHER" },
+  { key: "black myth wukong",               tagline: "DESTINED FOR GREATNESS" },
+  { key: "sekiro",                          tagline: "ONLY DEATH IS CERTAIN" },
+  { key: "ghost of tsushima",               tagline: "BECOME THE GHOST" },
+  { key: "the last of us",                  tagline: "YOU CAN'T OUTRUN THE TRUTH" },
+  { key: "spider-man remastered",           tagline: "YOUR FRIENDLY NEIGHBOURHOOD" },
+  { key: "hogwarts legacy",                 tagline: "YOUR LEGACY BEGINS" },
+  { key: "resident evil 4",                 tagline: "SURVIVE THE HORROR" },
 ];
 
 const getBgPosition = (title) => {
@@ -70,7 +78,7 @@ export default function HeroSlider({ games }) {
     return matched;
   }, [games]);
 
-  const handleAddToCart = async (e, gameId, gameTitle, gameImage) => {
+  const handleAddToCart = async (e, game) => {
     e.stopPropagation();
     if (!user) {
       notify.loginRequiredCart();
@@ -78,8 +86,8 @@ export default function HeroSlider({ games }) {
       return;
     }
     try {
-      await addToCart(gameId);
-      notify.addedToCart(gameTitle, gameImage);
+      await addToCart(game.id, 1, game);
+      notify.addedToCart(game.title, game.image_url);
     } catch {
       notify.actionFailed('add to cart');
     }
@@ -172,7 +180,7 @@ export default function HeroSlider({ games }) {
                     {/* CTA Actions */}
                     <div className="flex items-center gap-2.5 mt-1.5 w-full sm:w-auto">
                       <button
-                        onClick={(e) => handleAddToCart(e, game.id, game.title, game.image_url)}
+                        onClick={(e) => handleAddToCart(e, game)}
                         className="h-11 px-5 rounded-xl bg-[#E10600] hover:bg-[#c40000] active:scale-[0.98] text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-2 shrink-0"
                         style={{ color: "#FFFFFF" }}
                       >

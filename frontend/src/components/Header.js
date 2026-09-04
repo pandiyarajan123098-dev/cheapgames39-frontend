@@ -35,24 +35,51 @@ import {
   Sword as Dumbbell,
   Envelope as Mail,
   Tag as Tags,
-  SteamLogo,
-  Polygon,
-  Shapes,
-  CircleNotch,
-  DeviceMobile,
-  Flame,
-  Spiral,
-  ShieldChevron,
-  Star,
-  Disc,
   LockSimple,
   Desktop,
   UserCircle,
   PuzzlePiece,
   Wallet,
-  Package
+  Package,
+  Brain,
+  Cpu,
+  Trophy,
+  Target,
+  Flame,
+  Users,
+  Handshake,
+  Sparkle,
+  Stairs,
+  Crown,
+  Cube,
+  EyeSlash,
+  RocketLaunch,
+  Hourglass,
+  Smiley,
+  Star,
+  DiceFive,
+  Cards,
+  Buildings,
+  Sun,
+  BookOpen,
+  MusicNotes,
+  Briefcase,
+  Anchor,
+  Key,
+  Globe,
+  ShieldCheck
 } from "@phosphor-icons/react";
-import { FaWhatsapp } from "react-icons/fa";
+import { FaWhatsapp, FaSteam, FaPlaystation, FaXbox } from "react-icons/fa";
+import { BsNintendoSwitch } from "react-icons/bs";
+import { 
+  SiEpicgames, 
+  SiUbisoft, 
+  SiEa, 
+  SiBattledotnet, 
+  SiRockstargames, 
+  SiGogdotcom 
+} from "react-icons/si";
+import axios from "axios";
 
 export const Header = () => {
   const { user, logout, logoutLoading } = useAuth();
@@ -60,6 +87,31 @@ export const Header = () => {
   const { wishlistCount } = useWishlist();
   const navigate = useNavigate();
   const location = useLocation();
+
+  const headerRef = useRef(null);
+
+  useEffect(() => {
+    const measureHeader = () => {
+      if (headerRef.current) {
+        const height = headerRef.current.offsetHeight;
+        document.documentElement.style.setProperty('--header-height', `${height}px`);
+      }
+    };
+    
+    measureHeader();
+    window.addEventListener("resize", measureHeader);
+    
+    let resizeObserver;
+    if (headerRef.current && window.ResizeObserver) {
+      resizeObserver = new ResizeObserver(measureHeader);
+      resizeObserver.observe(headerRef.current);
+    }
+
+    return () => {
+      window.removeEventListener("resize", measureHeader);
+      if (resizeObserver) resizeObserver.disconnect();
+    };
+  }, []);
 
   const [isCartPulsing, setIsCartPulsing] = useState(false);
   const [showCartCheck, setShowCartCheck] = useState(false);
@@ -110,9 +162,8 @@ export const Header = () => {
   useEffect(() => {
     const loadCategories = async () => {
       try {
-        const res = await fetch(`${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/categories`);
-        const data = await res.json();
-        setCategories(data || []);
+        const res = await axios.get(`${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/categories`);
+        setCategories(res.data || []);
       } catch (err) {
         console.error("Header categories loading error:", err);
       }
@@ -144,35 +195,30 @@ export const Header = () => {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [mobileMenuOpen]);
 
-  // Fetch games for live suggestion panel
+  // Fetch search suggestions from backend when user types (debounced)
   useEffect(() => {
-    const loadGames = async () => {
-      try {
-        const res = await fetch(`${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/games`);
-        const data = await res.json();
-        setAllGames(data || []);
-      } catch (err) {
-        console.error("Search fetch games error:", err);
+    const delayDebounceFn = setTimeout(async () => {
+      const q = searchQuery.trim();
+      if (!q) {
+        setSearchResults([]);
+        setSelectedIndex(-1);
+        return;
       }
-    };
-    loadGames();
-  }, []);
+      try {
+        const res = await axios.get(
+          `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/games?search=${encodeURIComponent(
+            q
+          )}&limit=5&page=0`
+        );
+        setSearchResults(res.data?.games || []);
+        setSelectedIndex(-1);
+      } catch (err) {
+        console.error("Search suggestions fetch error:", err);
+      }
+    }, 300); // 300ms debounce
 
-  // Filter games based on search query (title + category)
-  useEffect(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults([]);
-      setSelectedIndex(-1);
-      return;
-    }
-    const q = searchQuery.toLowerCase();
-    const filtered = allGames.filter(game =>
-      game.title.toLowerCase().includes(q) ||
-      game.categories?.name?.toLowerCase().includes(q)
-    ).slice(0, 5);
-    setSearchResults(filtered);
-    setSelectedIndex(-1);
-  }, [searchQuery, allGames]);
+    return () => clearTimeout(delayDebounceFn);
+  }, [searchQuery]);
 
   // Handle escape key to close search suggestions
   useEffect(() => {
@@ -278,15 +324,64 @@ export const Header = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname, location.search, categories]);
 
+  // Map category names to appropriate Phosphor icons
+  const categoryIconMap = {
+    "bundle": Package,
+    "action": Swords,
+    "adventure": Compass,
+    "rpg": Shield,
+    "strategy": Brain,
+    "simulation": Cpu,
+    "sports": Trophy,
+    "racing": Car,
+    "fps": Target,
+    "tps": Target,
+    "horror": Ghost,
+    "open world": Map,
+    "survival": Flame,
+    "multiplayer": Users,
+    "co-op": Handshake,
+    "indie": Sparkle,
+    "platformer": Stairs,
+    "puzzle": PuzzlePiece,
+    "fighting": Dumbbell,
+    "battle royale": Crown,
+    "sandbox": Cube,
+    "stealth": EyeSlash,
+    "sci-fi": RocketLaunch,
+    "fantasy": Sparkle,
+    "historical": Hourglass,
+    "vr": Gamepad2,
+    "casual": Smiley,
+    "anime": Star,
+    "roguelike": DiceFive,
+    "mmorpg": ShieldCheck,
+    "card": Cards,
+    "turn based": Hourglass,
+    "city builder": Buildings,
+    "military": Swords,
+    "cyberpunk": Cpu,
+    "western": Sun,
+    "educational": BookOpen,
+    "music": MusicNotes,
+    "driving": Car,
+    "management": Briefcase,
+    "detective": Gamepad2,
+    "zombie": Skull,
+    "space": Globe,
+    "naval": Anchor,
+    "hack and slash": Swords,
+    "metroidvania": Key,
+    "soulslike": Flame,
+    "steam": Gamepad2,
+    "pc": Gamepad2,
+  };
+
   const getCategoryIcon = (name) => {
     const key = name.toLowerCase();
-    if (key.includes("action")) return Swords;
-    if (key.includes("adventure")) return Compass;
-    if (key.includes("open world") || key.includes("openworld")) return Map;
-    if (key.includes("rpg") || key.includes("fantasy")) return Shield;
-    if (key.includes("racing") || key.includes("cars")) return Car;
-    if (key.includes("horror") || key.includes("survival horror") || key.includes("survival")) return Ghost;
-    if (key.includes("fighting")) return Dumbbell;
+    for (const [pattern, icon] of Object.entries(categoryIconMap)) {
+      if (key.includes(pattern)) return icon;
+    }
     return Gamepad2;
   };
 
@@ -408,16 +503,16 @@ export const Header = () => {
   };
 
   const renderPlatformsSection = () => {
-    const lockedPlatforms = [
-      { label: "Epic Games", icon: Polygon },
-      { label: "PlayStation", icon: Shapes },
-      { label: "Xbox", icon: CircleNotch },
-      { label: "Nintendo", icon: DeviceMobile },
-      { label: "EA", icon: Flame },
-      { label: "Ubisoft", icon: Spiral },
-      { label: "Battle.net", icon: ShieldChevron },
-      { label: "Rockstar Games", icon: Star },
-      { label: "GOG", icon: Disc },
+    const platforms = [
+      { label: "Epic Games", icon: SiEpicgames },
+      { label: "PlayStation", icon: FaPlaystation },
+      { label: "Xbox", icon: FaXbox },
+      { label: "Nintendo", icon: BsNintendoSwitch },
+      { label: "EA", icon: SiEa },
+      { label: "Ubisoft", icon: SiUbisoft },
+      { label: "Battle.net", icon: SiBattledotnet },
+      { label: "Rockstar Games", icon: SiRockstargames },
+      { label: "GOG", icon: SiGogdotcom },
     ];
 
     const isAllSteamActive = location.pathname === "/games" && new URLSearchParams(location.search).get("platform") === "Steam";
@@ -435,7 +530,7 @@ export const Header = () => {
           >
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                <SteamLogo weight="bold" className="w-[18px] h-[18px] text-[#666666] shrink-0" />
+                <FaSteam className="w-[18px] h-[18px] text-[#666666] shrink-0" />
               </div>
               <span className="text-sm truncate">Steam</span>
             </div>
@@ -455,7 +550,7 @@ export const Header = () => {
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Package className={`w-3.5 h-3.5 shrink-0 ${isAllSteamActive ? "text-[#333333]" : "text-[#777777]"}`} weight={isAllSteamActive ? "bold" : "regular"} />
+                  <FaSteam className={`w-3.5 h-3.5 shrink-0 ${isAllSteamActive ? "text-[#333333]" : "text-[#777777]"}`} />
                   <span className="truncate">All Steam Products</span>
                 </div>
                 <ChevronRight className={`w-3.5 h-3.5 text-[#999999] shrink-0 transition-opacity ${isAllSteamActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`} />
@@ -464,24 +559,30 @@ export const Header = () => {
           </div>
         </div>
 
-        {/* 2. LOCKED PLATFORMS */}
-        {lockedPlatforms.map((platform, idx) => {
+        {/* 2. OTHER PLATFORMS */}
+        {platforms.map((platform, idx) => {
           const Icon = platform.icon;
+          const path = `/games?platform=${encodeURIComponent(platform.label)}`;
+          const active = isItemActive(path);
           return (
-            <div
+            <Link
               key={idx}
-              className="h-10 flex items-center justify-between px-4 rounded-lg text-[#888888] opacity-60 cursor-not-allowed select-none mx-1 my-0.5 bg-transparent"
-              aria-disabled="true"
-              title={`${platform.label} (Coming Soon)`}
+              to={path}
+              onClick={() => setMobileMenuOpen(false)}
+              className={`h-11 flex items-center justify-between px-4 rounded-lg transition-all duration-150 select-none mx-1 my-0.5 ${
+                active 
+                  ? "bg-[#F8F8F8] text-[#222222] font-semibold" 
+                  : "text-[#555555] hover:text-[#222222] hover:bg-[#F8F8F8] font-medium"
+              }`}
             >
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                  <Icon className="w-[18px] h-[18px] text-[#888888] stroke-[1.8] shrink-0" />
+                  <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? "text-[#B50000]" : "text-[#666666]"}`} />
                 </div>
-                <span className="text-sm font-medium text-[#888888] truncate">{platform.label}</span>
+                <span className="text-sm truncate">{platform.label}</span>
               </div>
-              <LockSimple className="w-3.5 h-3.5 text-[#AAAAAA] shrink-0" weight="bold" />
-            </div>
+              <ChevronRight className="w-3.5 h-3.5 stroke-[1.8] text-[#999999] shrink-0" />
+            </Link>
           );
         })}
       </div>
@@ -513,11 +614,13 @@ export const Header = () => {
   };
 
   const renderAccountSection = () => {
+    const isAdmin = user?.email === "pandiyarajan007123@gmail.com" || user?.role === "admin";
     return (
       <div className="flex flex-col gap-0.5">
         {user ? (
           <>
             {renderMenuItem({ label: "My Account", path: "/dashboard", icon: User })}
+            {isAdmin && renderMenuItem({ label: "Admin Panel", path: "/admin", icon: LayoutDashboard })}
             {renderMenuItem({ 
               label: "Log Out", 
               path: "#logout", 
@@ -539,7 +642,7 @@ export const Header = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-50 bg-white border-b border-[#E5E5E5] h-16 md:h-[70px] shadow-sm">
+      <header ref={headerRef} className="sticky top-0 z-50 bg-white border-b border-[#E5E5E5] h-16 md:h-[70px] shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
           
           {/* Logo */}
@@ -558,27 +661,66 @@ export const Header = () => {
           {/* Desktop Navigation Menus */}
           <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-[#555555] select-none h-full">
             
-            {/* STEAM Dropdown */}
+            {/* PLATFORMS Dropdown */}
             {(() => {
-              const active = categories.some(cat => isItemActive(`/games?category=${cat.id}`)) || isItemActive("/games");
+              const active = ["platform"].some(param => new URLSearchParams(location.search).get(param));
               return (
                 <div className="relative group py-4 h-full flex items-center">
                   <button className={`flex items-center gap-1.5 hover:text-[#B50000] transition h-full ${active ? "text-[#222222] font-semibold" : ""}`}>
-                    <span>Steam</span>
+                    <span>Platforms</span>
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-180 ${active ? "text-[#B50000]" : "text-[#999999]"}`} />
                   </button>
-                  <div className="absolute left-0 top-full w-52 bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] py-1.5 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform translate-y-2 group-hover:translate-y-0">
-                    <span className="text-[10px] font-semibold text-zinc-400 tracking-[0.08em] uppercase px-4 py-1.5 block select-none border-b border-[#F5F5F5] mb-1">Steam Catalog</span>
-                    {categories
-                      .filter(c => ["Action", "Open World", "RPG", "Racing", "Horror", "Adventure", "Fighting"].includes(c.name))
-                      .map(cat => 
-                        renderDropdownItem({
-                          key: cat.id,
-                          label: cat.name,
-                          path: `/games?category=${cat.id}`,
-                          icon: Gamepad2
-                        })
-                      )}
+                  <div className="absolute left-0 top-full w-56 max-h-[350px] overflow-y-auto bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] py-1.5 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform translate-y-2 group-hover:translate-y-0 scrollbar-thin">
+                    {renderDropdownItem({
+                      label: "Steam",
+                      path: "/games?platform=Steam",
+                      icon: FaSteam
+                    })}
+                    {renderDropdownItem({
+                      label: "Epic Games",
+                      path: "/games?platform=Epic Games",
+                      icon: SiEpicgames
+                    })}
+                    {renderDropdownItem({
+                      label: "PlayStation",
+                      path: "/games?platform=PlayStation",
+                      icon: FaPlaystation
+                    })}
+                    {renderDropdownItem({
+                      label: "Xbox",
+                      path: "/games?platform=Xbox",
+                      icon: FaXbox
+                    })}
+                    {renderDropdownItem({
+                      label: "Nintendo",
+                      path: "/games?platform=Nintendo",
+                      icon: BsNintendoSwitch
+                    })}
+                    {renderDropdownItem({
+                      label: "EA",
+                      path: "/games?platform=EA",
+                      icon: SiEa
+                    })}
+                    {renderDropdownItem({
+                      label: "Ubisoft",
+                      path: "/games?platform=Ubisoft",
+                      icon: SiUbisoft
+                    })}
+                    {renderDropdownItem({
+                      label: "Battle.net",
+                      path: "/games?platform=Battle.net",
+                      icon: SiBattledotnet
+                    })}
+                    {renderDropdownItem({
+                      label: "Rockstar Games",
+                      path: "/games?platform=Rockstar Games",
+                      icon: SiRockstargames
+                    })}
+                    {renderDropdownItem({
+                      label: "GOG",
+                      path: "/games?platform=GOG",
+                      icon: SiGogdotcom
+                    })}
                   </div>
                 </div>
               );
@@ -599,7 +741,7 @@ export const Header = () => {
                         key: cat.id,
                         label: cat.name,
                         path: `/games?category=${cat.id}`,
-                        icon: Gamepad2
+                        icon: getCategoryIcon(cat.name)
                       })
                     )}
                   </div>
@@ -804,7 +946,7 @@ export const Header = () => {
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-2 w-52 bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.10)] py-2 z-50">
+                <div className="absolute right-0 mt-2 w-52 bg-white border border-[#E5E5E5] rounded-2xl shadow-xl py-2 z-50 overflow-hidden">
                   {user ? (
                     <>
                       <div className="px-4 py-2.5 border-b border-[#F0F0F0] mb-1.5">
@@ -813,20 +955,24 @@ export const Header = () => {
                       </div>
                       <Link
                         to="/dashboard"
-                        className="flex items-center gap-2.5 px-4 py-2 text-xs text-[#444444] hover:text-[#111111] hover:bg-[#F5F5F5] font-semibold transition rounded-lg mx-1"
+                        className="flex items-center gap-3 px-4 py-2 text-xs text-[#444444] hover:text-[#111111] hover:bg-[#F5F5F5] font-semibold transition rounded-lg mx-1 w-[calc(100%-8px)]"
                         onClick={() => setUserMenuOpen(false)}
                       >
-                        <LayoutDashboard className="w-3.5 h-3.5 text-[#999999]" />
+                        <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                          <User className="w-3.5 h-3.5 text-[#999999]" />
+                        </div>
                         My Account
                       </Link>
 
                       {(user?.email === "pandiyarajan007123@gmail.com" || user?.role === "admin") && (
                         <Link
                           to="/admin"
-                          className="flex items-center gap-2.5 px-4 py-2 text-xs text-[#E00000] hover:bg-[#E00000]/5 font-bold transition rounded-lg mx-1"
+                          className="flex items-center gap-3 px-4 py-2 text-xs text-[#E00000] hover:text-[#E00000] hover:bg-[#F5F5F5] font-semibold transition rounded-lg mx-1 w-[calc(100%-8px)]"
                           onClick={() => setUserMenuOpen(false)}
                         >
-                          <Shield className="w-3.5 h-3.5" />
+                          <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                            <LayoutDashboard className="w-3.5 h-3.5 text-[#E00000]" />
+                          </div>
                           Admin Panel
                         </Link>
                       )}
@@ -836,9 +982,11 @@ export const Header = () => {
                           await handleLogout();
                         }}
                         disabled={logoutLoading}
-                        className="w-full text-left flex items-center gap-2.5 px-4 py-2 text-xs text-[#777777] hover:text-red-600 hover:bg-[#FFF5F5] transition rounded-lg mx-1 border-t border-[#F0F0F0] mt-1.5 pt-2.5"
+                        className="text-left flex items-center gap-3 px-4 py-2 text-xs text-[#444444] hover:text-[#111111] hover:bg-[#F5F5F5] font-semibold transition rounded-lg mx-1 w-[calc(100%-8px)]"
                       >
-                        <LogOut className="w-3.5 h-3.5" />
+                        <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                          <LogOut className="w-3.5 h-3.5 text-[#999999]" />
+                        </div>
                         {logoutLoading ? "Logging out…" : "Log Out"}
                       </button>
                     </>

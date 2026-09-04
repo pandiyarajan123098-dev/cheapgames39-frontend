@@ -13,47 +13,68 @@ const WishlistContext = createContext();
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
 export const WishlistProvider = ({ children }) => {
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, loading: authLoading } = useAuth();
   const [wishlist, setWishlist] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
 
   const fetchWishlist = useCallback(async () => {
+    if (authLoading) return;
     if (!user || !accessToken) {
       setWishlist([]);
+      setError(false);
       return;
     }
     try {
       setLoading(true);
+      setError(false);
       const res = await axios.get(`${API}/wishlist`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
-      setWishlist(res.data || []);
+      const validItems = (res.data || []).filter((item) => item && item.games);
+      setWishlist(validItems);
+      setError(false);
     } catch (err) {
       console.error("Fetch wishlist error:", err);
+      setError(true);
     } finally {
       setLoading(false);
     }
-  }, [user, accessToken]);
+  }, [user, accessToken, authLoading]);
 
   useEffect(() => {
     fetchWishlist();
   }, [fetchWishlist]);
 
-  const toggleWishlist = async (gameId) => {
+  useEffect(() => {
+    const handleStorageChange = (e) => {
+      if (e.key === "cg39_wishlist_sync") {
+        fetchWishlist();
+      }
+    };
+    window.addEventListener("storage", handleStorageChange);
+    return () => window.removeEventListener("storage", handleStorageChange);
+  }, [fetchWishlist]);
+
+  const toggleWishlist = async (gameId, gameData = null) => {
     if (!user || !accessToken) {
       toast.error("Please login first");
       return false;
     }
-    const exists = wishlist.some((item) => String(item.game_id) === String(gameId));
+    const exists = wishlist.some((item) => String(item.game_id || item.games?.id) === String(gameId));
     
-    // OPTIMISTIC UPDATE: Update state immediately for instant feedback
+    // OPTIMISTIC UPDATE: Update state immediately with valid game object to prevent render crashes
     if (exists) {
-      setWishlist((prev) => prev.filter((item) => String(item.game_id) !== String(gameId)));
-      toast.success("Removed from wishlist");
+      setWishlist((prev) => prev.filter((item) => String(item.game_id || item.games?.id) !== String(gameId)));
     } else {
-      setWishlist((prev) => [...prev, { game_id: gameId, id: `temp-${Date.now()}` }]);
-      toast.success("Added to wishlist");
+      const optimisticItem = {
+        game_id: gameId,
+        id: `temp-${Date.now()}`,
+        games: gameData || { id: gameId, title: "Saved Game", price: 0 }
+      };
+      setWishlist((prev) => [...prev, optimisticItem]);
     }
+    localStorage.setItem("cg39_wishlist_sync", Date.now().toString());
 
     try {
       if (exists) {
@@ -71,7 +92,8 @@ export const WishlistProvider = ({ children }) => {
         const res = await axios.get(`${API}/wishlist`, {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
-        setWishlist(res.data || []);
+        const validItems = (res.data || []).filter((item) => item && item.games);
+        setWishlist(validItems);
         return true;
       }
     } catch (err) {
@@ -84,7 +106,7 @@ export const WishlistProvider = ({ children }) => {
   };
 
   const isGameInWishlist = (gameId) => {
-    return wishlist.some((item) => String(item.game_id) === String(gameId));
+    return wishlist.some((item) => String(item.game_id || item.games?.id) === String(gameId));
   };
 
   const wishlistCount = wishlist.length;
@@ -94,7 +116,8 @@ export const WishlistProvider = ({ children }) => {
       value={{
         wishlist,
         wishlistCount,
-        loading,
+        loading: loading || (authLoading && !user),
+        error,
         toggleWishlist,
         isGameInWishlist,
         refreshWishlist: fetchWishlist,

@@ -102,22 +102,30 @@ function App() {
                 <Toaster
                   position="top-right"
                   theme="light"
-                  richColors
                   closeButton
                   duration={3000}
-                  gap={10}
+                  gap={8}
                   offset={20}
                   visibleToasts={4}
                   toastOptions={{
                     style: {
-                      borderRadius: '12px',
-                      fontSize: '13px',
+                      borderRadius: '10px',
+                      fontSize: '13.5px',
                       fontFamily: 'inherit',
-                      boxShadow: '0 4px 24px rgba(0,0,0,0.10)',
-                      padding: '14px 16px',
-                      maxWidth: '380px',
+                      fontWeight: '500',
+                      boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
+                      padding: '12px 16px',
+                      maxWidth: '360px',
+                      background: '#ffffff',
+                      color: '#18181b',
+                      border: '1px solid #e4e4e7',
                     },
-                    className: 'cg39-toast',
+                    classNames: {
+                      success: 'toast-success',
+                      error: 'toast-error',
+                      warning: 'toast-warning',
+                      info: 'toast-info',
+                    },
                   }}
                 />
                 <OfflineIndicator />
@@ -157,7 +165,7 @@ function App() {
                   <Route path="/wishlist" element={<SafeRoute label="Unable to load wishlist"><Wishlist /></SafeRoute>} />
                   <Route path="/offers" element={<SafeRoute label="Unable to load offers"><Offers /></SafeRoute>} />
                   <Route path="/contact" element={<SafeRoute label="Unable to load contact"><Contact /></SafeRoute>} />
-                  <Route path="/admin" element={<AdminRoute />} />
+                  <Route path="/admin" element={<SafeRoute label="Unable to load admin"><AdminRoute /></SafeRoute>} />
                   <Route path="/privacy" element={<SafeRoute label="Unable to load page"><Privacy /></SafeRoute>} />
                   <Route path="/terms" element={<SafeRoute label="Unable to load page"><Terms /></SafeRoute>} />
                   <Route path="/faq" element={<SafeRoute label="Unable to load FAQ"><FAQ /></SafeRoute>} />

@@ -7,7 +7,7 @@ import {
   Shield,
   Car,
   Ghost as Skull,
-  Ghost as Flame,
+  Flame,
   GameController as Gamepad,
   Lightning as Zap,
   ShieldCheck,
@@ -32,7 +32,32 @@ import {
   Globe,
   Sparkle,
   CreditCard,
-  Tag
+  Tag,
+  Package,
+  Brain,
+  Cpu,
+  Trophy,
+  Target,
+  Users,
+  Handshake,
+  Stairs,
+  PuzzlePiece,
+  Crown,
+  Cube,
+  EyeSlash,
+  RocketLaunch,
+  Hourglass,
+  Smiley,
+  DiceFive,
+  Cards,
+  Buildings,
+  Sun,
+  BookOpen,
+  MusicNotes,
+  Briefcase,
+  Anchor,
+  Key,
+  User
 } from "@phosphor-icons/react";
 import RecentlyViewed from "../components/RecentlyViewed";
 import { GameCard } from "../components/GameCard";
@@ -40,7 +65,16 @@ import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
-import { FaWhatsapp, FaSteam, FaXbox, FaPlaystation, FaApple, FaBitcoin } from "react-icons/fa";
+import { FaWhatsapp, FaSteam, FaXbox, FaPlaystation, FaApple, FaBitcoin, FaSpotify, FaYoutube } from "react-icons/fa";
+import { BsNintendoSwitch } from "react-icons/bs";
+import { 
+  SiEpicgames, 
+  SiUbisoft, 
+  SiEa, 
+  SiBattledotnet, 
+  SiRockstargames, 
+  SiGogdotcom 
+} from "react-icons/si";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -67,6 +101,19 @@ const SectionHeader = ({ eyebrow, title, accent, action, onAction }) => (
   </div>
 );
 
+const proofImages = [
+  "/proofs/proof1.jpg",
+  "/proofs/proof2.jpg",
+  "/proofs/proof3.jpg",
+  "/proofs/proof4.jpg",
+  "/proofs/proof5.jpg",
+  "/proofs/proof6.jpg",
+  "/proofs/proof7.jpg",
+  "/proofs/proof8.jpg",
+  "/proofs/proof9.jpg",
+  "/proofs/proof10.jpg"
+];
+
 const Home = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -84,58 +131,78 @@ const Home = () => {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
   const DEFAULT_BG_IMAGES = useMemo(() => [
-    "https://cdn.cloudflare.steamstatic.com/steam/apps/1245620/header.jpg", // Elden Ring
-    "https://cdn.cloudflare.steamstatic.com/steam/apps/1091500/header.jpg", // Cyberpunk 2077
-    "https://cdn.cloudflare.steamstatic.com/steam/apps/1174180/header.jpg", // Red Dead Redemption 2
-    "https://cdn.cloudflare.steamstatic.com/steam/apps/271590/header.jpg",  // GTA V
-    "https://cdn.cloudflare.steamstatic.com/steam/apps/2358720/header.jpg"  // Black Myth Wukong
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/1245620/library_hero.jpg", // Elden Ring
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/1091500/library_hero.jpg", // Cyberpunk 2077
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/1174180/library_hero.jpg", // Red Dead Redemption 2
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/271590/library_hero.jpg",  // GTA V
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/2358720/library_hero.jpg"  // Black Myth Wukong
   ], []);
 
   const carouselSlides = useMemo(() => {
+    // 1. Fetch custom uploaded slides from a category named "Banners"
+    const bannerGames = games.filter(g => g.categories?.name?.toLowerCase() === "banners");
+
+    if (bannerGames.length > 0) {
+      return bannerGames.map(game => ({
+        image: game.image_url,
+        btn1Link: game.description && game.description.startsWith("/") ? game.description : `/game/${game.id}`,
+        hideOverlayText: true,
+        isStatic: true,
+        isCustomBanner: true
+      }));
+    }
+
+    // 2. Otherwise fallback to default slides (Gothic Remake + widescreen game art)
     const defaultSlides = [
       {
-        eyebrow: "CG39 EXCLUSIVE",
-        title: "LEVEL UP YOUR",
-        titleRed: "LIBRARY",
-        desc: "Premium PC games at incredible prices.",
-        btn1Text: "Shop Games",
-        btn1Link: "/games",
-        btn2Text: "View Deals",
-        btn2Link: "/offers",
-        image: DEFAULT_BG_IMAGES[0]
+        eyebrow: "GOTHIC REMAKE",
+        title: "GOTHIC REMAKE",
+        titleRed: "",
+        desc: "Return to the colony in this legendary remake.",
+        btn1Text: "RETURN TO THE COLONY",
+        btn1Link: "/games?search=gothic",
+        image: "https://cdn.cloudflare.steamstatic.com/steam/apps/1297900/library_hero.jpg",
+        hideOverlayText: true,
+        isStatic: true
       },
       {
-        eyebrow: "WEEKEND DEALS",
-        title: "BIG GAMES.",
-        titleRed: "SMALL PRICES.",
-        desc: "Discover amazing PC games at unbeatable prices.",
-        btn1Text: "Explore Deals",
+        image: DEFAULT_BG_IMAGES[0],
+        btn1Link: "/games",
+        hideOverlayText: true
+      },
+      {
+        image: DEFAULT_BG_IMAGES[1],
         btn1Link: "/offers",
-        btn2Text: "Shop Games",
-        btn2Link: "/games",
-        image: DEFAULT_BG_IMAGES[1]
+        hideOverlayText: true
       },
       {
-        eyebrow: "PC GAMING",
-        title: "YOUR NEXT ADVENTURE",
-        titleRed: "STARTS HERE",
-        desc: "Explore action, RPG, open-world and more.",
-        btn1Text: "Browse Games",
+        image: DEFAULT_BG_IMAGES[2],
         btn1Link: "/games",
-        btn2Text: "View Deals",
-        btn2Link: "/offers",
-        image: DEFAULT_BG_IMAGES[2]
+        hideOverlayText: true
+      },
+      {
+        image: DEFAULT_BG_IMAGES[3],
+        btn1Link: "/games",
+        hideOverlayText: true
+      },
+      {
+        image: DEFAULT_BG_IMAGES[4],
+        btn1Link: "/games",
+        hideOverlayText: true
       }
     ];
 
-    if (games && games.length >= 3) {
-      return defaultSlides.map((slide, idx) => {
-        const game = games[idx];
+    if (games && games.length > 0) {
+      let dynamicIndex = 0;
+      return defaultSlides.map((slide) => {
+        if (slide.isStatic) return slide;
+        const game = games[dynamicIndex % games.length];
+        dynamicIndex++;
         if (!game) return slide;
         return {
           ...slide,
           image: game.image_url || slide.image,
-          desc: slide.desc
+          btn1Link: `/game/${game.id}`
         };
       });
     }
@@ -170,7 +237,7 @@ const Home = () => {
       try {
         setLoading(true);
         const [gamesRes, catsRes] = await Promise.all([
-          axios.get(`${API}/games`),
+          axios.get(`${API}/games?include_banners=true`),
           axios.get(`${API}/categories`)
         ]);
         setGames(gamesRes.data || []);
@@ -184,45 +251,85 @@ const Home = () => {
     loadData();
   }, []);
 
+  // Helper to check if item is a home slide or promo card banner
+  const isBannerGame = (g) => {
+    const name = g.categories?.name?.toLowerCase();
+    return name === "banners" || name === "promo banners";
+  };
+
   // Compute game sections based on actual data
+  // 1. TODAY'S DEALS: High price deals listed first
   const bestDealsGames = useMemo(() => {
     return [...games]
-      .filter(g => g.in_stock !== false && g.steam_price > g.price)
+      .filter(g => g.in_stock !== false && g.steam_price > g.price && !isBannerGame(g))
       .sort((a, b) => {
-        const discA = (a.steam_price - a.price) / a.steam_price;
-        const discB = (b.steam_price - b.price) / b.steam_price;
-        return discB - discA;
+        const priceA = parseFloat(a.price) || 0;
+        const priceB = parseFloat(b.price) || 0;
+        if (priceB !== priceA) {
+          return priceB - priceA; // High sale price first
+        }
+        const steamA = parseFloat(a.steam_price) || 0;
+        const steamB = parseFloat(b.steam_price) || 0;
+        return steamB - steamA; // Higher MRP / Steam price secondary
       })
       .slice(0, 5);
   }, [games]);
 
+  // 2. TRENDING NOW: Most Played games listed
   const featuredGames = useMemo(() => {
-    const filtered = games.filter(g => g.is_new === true || g.is_new === "true");
-    return filtered.length > 0 ? filtered.slice(0, 5) : games.slice(0, 5);
+    const mostPlayedKeywords = [
+      "grand theft auto v",
+      "red dead redemption 2",
+      "black myth wukong",
+      "cyberpunk 2077",
+      "elden ring",
+      "ghost of tsushima",
+      "god of war",
+      "witcher 3",
+      "spider-man",
+      "sekiro",
+      "call of duty",
+      "battlefield"
+    ];
+
+    const getMostPlayedRank = (game) => {
+      const title = (game.title || "").toLowerCase();
+      for (let i = 0; i < mostPlayedKeywords.length; i++) {
+        if (title.includes(mostPlayedKeywords[i])) {
+          return i;
+        }
+      }
+      return (game.display_order || 999) + 50;
+    };
+
+    return [...games]
+      .filter(g => g.in_stock !== false && !isBannerGame(g))
+      .sort((a, b) => getMostPlayedRank(a) - getMostPlayedRank(b))
+      .slice(0, 5);
   }, [games]);
 
+  // 3. BEST SELLING GAMES: Order by display_order (GTA 5 #1, RDR 2 #2, etc.)
   const trendingGames = useMemo(() => {
     return [...games]
+      .filter(g => g.in_stock !== false && !isBannerGame(g))
       .sort((a, b) => (a.display_order || 999) - (b.display_order || 999))
       .slice(0, 5);
   }, [games]);
 
-  // Fetch real reviews from the database for the featured games
+  // Fetch real reviews from the database for the featured games in a single batch request
   useEffect(() => {
     if (featuredGames.length === 0) return;
     const fetchFeaturedReviews = async () => {
       try {
-        const reviewPromises = featuredGames.slice(0, 4).map(game => 
-          axios.get(`${API}/reviews/${game.id}`).catch(() => ({ data: [] }))
-        );
-        const results = await Promise.all(reviewPromises);
-        const allFetchedReviews = results
-          .flatMap((res, idx) => 
-            res.data.map(r => ({
-              ...r,
-              verifiedGame: featuredGames[idx].title
-            }))
-          );
+        const gameIds = featuredGames.slice(0, 4).map(game => game.id).join(",");
+        const res = await axios.get(`${API}/reviews/batch?gameIds=${gameIds}`);
+        const allFetchedReviews = (res.data || []).map(r => {
+          const game = featuredGames.find(g => g.id === r.game_id);
+          return {
+            ...r,
+            verifiedGame: game ? game.title : "Featured Game"
+          };
+        });
         setReviews(allFetchedReviews);
       } catch (err) {
         console.error("Error fetching reviews:", err);
@@ -255,7 +362,7 @@ const Home = () => {
       return match ? match.category_id : null;
     }).filter(Boolean);
     const scored = games
-      .filter(g => g.in_stock !== false && !recentIds.includes(String(g.id)))
+      .filter(g => g.in_stock !== false && !recentIds.includes(String(g.id)) && !isBannerGame(g))
       .map(g => {
         let score = 0;
         if (recentCatIds.includes(g.category_id)) score += 5;
@@ -294,16 +401,55 @@ const Home = () => {
     return tiers;
   }, [games]);
 
-  // Map category names to appropriate Lucide icons
+  // Map category names to appropriate Phosphor icons
   const categoryIconMap = {
+    "bundle": Package,
     "action": Swords,
-    "open world": Map,
-    "rpg": Shield,
-    "racing": Car,
-    "horror": Ghost,
-    "survival": Ghost,
-    "fighting": Dumbbell,
     "adventure": Compass,
+    "rpg": Shield,
+    "strategy": Brain,
+    "simulation": Cpu,
+    "sports": Trophy,
+    "racing": Car,
+    "fps": Target,
+    "tps": Target,
+    "horror": Ghost,
+    "open world": Map,
+    "survival": Flame,
+    "multiplayer": Users,
+    "co-op": Handshake,
+    "indie": Sparkle,
+    "platformer": Stairs,
+    "puzzle": PuzzlePiece,
+    "fighting": Dumbbell,
+    "battle royale": Crown,
+    "sandbox": Cube,
+    "stealth": EyeSlash,
+    "sci-fi": RocketLaunch,
+    "fantasy": Sparkle,
+    "historical": Hourglass,
+    "vr": Gamepad,
+    "casual": Smiley,
+    "anime": Star,
+    "roguelike": DiceFive,
+    "mmorpg": ShieldCheck,
+    "card": Cards,
+    "turn based": Hourglass,
+    "city builder": Buildings,
+    "military": Swords,
+    "cyberpunk": Cpu,
+    "western": Sun,
+    "educational": BookOpen,
+    "music": MusicNotes,
+    "driving": Car,
+    "management": Briefcase,
+    "detective": Gamepad,
+    "zombie": Skull,
+    "space": Globe,
+    "naval": Anchor,
+    "hack and slash": Swords,
+    "metroidvania": Key,
+    "soulslike": Flame,
     "steam": Gamepad2,
     "pc": Gamepad2,
   };
@@ -369,11 +515,15 @@ const Home = () => {
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-          className="relative rounded-[24px] overflow-hidden bg-[#0A0B0E] border border-[#222222] min-h-[340px] sm:min-h-[380px] md:min-h-[420px] flex items-center p-6 sm:p-10 md:p-14 shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-[#E50909]"
+          onClick={(e) => {
+            if (e.target.closest('button')) return;
+            if (slide.btn1Link) navigate(slide.btn1Link);
+          }}
+          className="relative rounded-[24px] overflow-hidden bg-[#0A0B0E] border border-[#222222] w-full aspect-[2.1/1] sm:aspect-[2.39/1] min-h-[200px] sm:min-h-[300px] md:min-h-[380px] lg:min-h-[420px] flex items-center shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-[#E50909] cursor-pointer"
           aria-label="Promotional Carousel"
         >
-          {/* Prominent Right Character / Game Artwork (100% Natural Original Artwork) */}
-          <div className="absolute right-0 top-0 bottom-0 w-full sm:w-[62%] md:w-[58%] pointer-events-none overflow-hidden rounded-r-[24px]">
+          {/* Prominent Right Character / Game Artwork */}
+          <div className={`absolute inset-0 pointer-events-none overflow-hidden rounded-[24px] ${slide.isCustomBanner ? "w-full" : "w-full sm:w-[62%] md:w-[58%] right-0 top-0 bottom-0 sm:left-auto"}`}>
             {carouselSlides.map((item, idx) => {
               const isActive = idx === carouselIndex;
               const transitionClass = prefersReducedMotion 
@@ -390,72 +540,100 @@ const Home = () => {
                     className="w-full h-full object-cover object-center sm:object-right"
                   />
                   {/* Controlled smooth dark gradient behind the left text - fades naturally toward the artwork */}
-                  <div 
-                    className="absolute inset-0 pointer-events-none"
-                    style={{
-                      background: "linear-gradient(90deg, #0A0B0E 0%, rgba(10,11,14,0.95) 28%, rgba(10,11,14,0.60) 48%, rgba(10,11,14,0.15) 70%, transparent 100%)"
-                    }}
-                  />
+                  {!slide.isCustomBanner && (
+                    <div 
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background: "linear-gradient(90deg, #0A0B0E 0%, rgba(10,11,14,0.95) 28%, rgba(10,11,14,0.60) 48%, rgba(10,11,14,0.15) 70%, transparent 100%)"
+                      }}
+                    />
+                  )}
                 </div>
               );
             })}
           </div>
 
           {/* Mobile Localized Gradient Protection */}
-          <div 
-            className="sm:hidden absolute inset-0 z-20 pointer-events-none" 
-            style={{
-              background: "linear-gradient(90deg, rgba(10,11,14,0.96) 0%, rgba(10,11,14,0.85) 55%, rgba(10,11,14,0.30) 80%, transparent 100%)"
-            }}
-          />
-
-          {/* Left Content Area */}
-          <div className="relative z-30 max-w-lg md:max-w-xl flex flex-col items-start gap-3 sm:gap-4 text-left">
-            {/* Top Eyebrow */}
-            <span className="inline-flex items-center gap-1.5 bg-[#0A0B0E]/70 backdrop-blur-sm border border-[#E50909]/30 text-[#E50909] text-[10px] md:text-xs font-black uppercase tracking-widest px-3 py-1 rounded-md">
-              {slide.eyebrow}
-            </span>
-
-            <h1 
-              className="text-2xl sm:text-3xl md:text-4xl lg:text-[44px] font-black uppercase tracking-tight leading-[1.08]"
+          {!slide.isCustomBanner && (
+            <div 
+              className="sm:hidden absolute inset-0 z-20 pointer-events-none" 
               style={{
-                color: "#FFFFFF",
-                textShadow: "0 2px 10px rgba(0,0,0,0.95)"
+                background: "linear-gradient(90deg, rgba(10,11,14,0.96) 0%, rgba(10,11,14,0.85) 55%, rgba(10,11,14,0.30) 80%, transparent 100%)"
               }}
-            >
-              <span style={{ color: "#FFFFFF" }}>{slide.title}</span> <br className="hidden sm:inline" />{" "}
-              <span style={{ color: "#E50909" }}>{slide.titleRed}</span>
-            </h1>
-            <p 
-              className="font-medium text-xs sm:text-sm max-w-sm md:max-w-md leading-relaxed mb-1"
-              style={{
-                color: "#E4E4E7",
-                textShadow: "0 1px 6px rgba(0,0,0,0.95)"
-              }}
-            >
-              {slide.desc}
-            </p>
+            />
+          )}
 
-            {/* CG39 CTA Buttons (Red Primary + White Secondary) */}
-            <div className="flex flex-wrap gap-3 mt-1">
-              <button
-                onClick={() => navigate(slide.btn1Link)}
-                className="bg-[#E50909] hover:bg-[#8B0000] text-xs md:text-sm font-black uppercase tracking-wider px-7 py-3.5 rounded-xl transition active:scale-[0.98] shadow-md shadow-[#E50909]/25 min-h-[44px]"
-                style={{ color: "#FFFFFF" }}
-              >
-                <span style={{ color: "#FFFFFF" }}>{slide.btn1Text}</span>
-              </button>
-              {slide.btn2Text && (
-                <button
-                  onClick={() => navigate(slide.btn2Link)}
-                  className="bg-white hover:bg-[#F2F2F2] text-xs md:text-sm font-black uppercase tracking-wider px-7 py-3.5 rounded-xl transition active:scale-[0.98] border border-[#E5E5E5] min-h-[44px] shadow-sm"
-                  style={{ color: "#000000" }}
-                >
-                  <span style={{ color: "#000000" }}>{slide.btn2Text}</span>
-                </button>
+          {/* Bottom Premium Gradient Accent Stripe */}
+          <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#E10600] via-[#FFFFFF] to-[#E10600] z-30" />
+
+          {/* Left Content Area (only render if not custom banner) */}
+          {!slide.isCustomBanner && (
+            <div className="relative z-30 max-w-lg md:max-w-xl flex flex-col items-start gap-3 sm:gap-4 text-left w-full h-full justify-center p-6 sm:p-10 md:p-14">
+              {!slide.hideOverlayText ? (
+                <>
+                  {/* Top Eyebrow */}
+                  <span className="inline-flex items-center gap-1.5 bg-[#0A0B0E]/70 backdrop-blur-sm border border-[#E50909]/30 text-[#E50909] text-[10px] md:text-xs font-black uppercase tracking-widest px-3 py-1 rounded-md">
+                    {slide.eyebrow}
+                  </span>
+
+                  <h1 
+                    className="text-lg xs:text-xl sm:text-3xl md:text-4xl lg:text-[44px] font-black uppercase tracking-tight leading-[1.08]"
+                    style={{
+                      color: "#FFFFFF",
+                      textShadow: "0 2px 10px rgba(0,0,0,0.95)"
+                    }}
+                  >
+                    <span style={{ color: "#FFFFFF" }}>{slide.title}</span> <br className="hidden sm:inline" />{" "}
+                    <span style={{ color: "#E50909" }}>{slide.titleRed}</span>
+                  </h1>
+                  <p 
+                    className="font-medium text-[10px] sm:text-xs md:text-sm max-w-sm md:max-w-md leading-relaxed mb-1 hidden xs:block"
+                    style={{
+                      color: "#E4E4E7",
+                      textShadow: "0 1px 6px rgba(0,0,0,0.95)"
+                    }}
+                  >
+                    {slide.desc}
+                  </p>
+
+                  {/* CG39 CTA Buttons */}
+                  <div className="flex flex-wrap gap-2 sm:gap-3 mt-1">
+                    <button
+                      onClick={() => navigate(slide.btn1Link)}
+                      className="bg-[#E50909] hover:bg-[#8B0000] text-[9px] sm:text-xs md:text-sm font-black uppercase tracking-wider px-5 sm:px-7 py-2 sm:py-3.5 rounded-xl transition active:scale-[0.98] shadow-md min-h-[36px] sm:min-h-[44px]"
+                      style={{ color: "#FFFFFF" }}
+                    >
+                      <span style={{ color: "#FFFFFF" }}>{slide.btn1Text}</span>
+                    </button>
+                    {slide.btn2Text && (
+                      <button
+                        onClick={() => navigate(slide.btn2Link)}
+                        className="bg-white hover:bg-[#F2F2F2] text-[9px] sm:text-xs md:text-sm font-black uppercase tracking-wider px-5 sm:px-7 py-2 sm:py-3.5 rounded-xl transition active:scale-[0.98] border border-[#E5E5E5] min-h-[36px] sm:min-h-[44px] shadow-sm text-black"
+                        style={{ color: "#000000" }}
+                      >
+                        <span style={{ color: "#000000" }}>{slide.btn2Text}</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                /* Custom clean polygonal button overlay for Gothic / full-bleed banners */
+                slide.btn1Text && (
+                  <div className="absolute bottom-6 left-2 sm:bottom-10 sm:left-10 z-30">
+                    <button
+                      onClick={() => navigate(slide.btn1Link)}
+                      className="bg-white hover:bg-gray-100 text-black text-[9px] sm:text-xs md:text-sm font-black uppercase tracking-widest px-6 sm:px-8 py-3 sm:py-3.5 transition active:scale-[0.98] shadow-md flex items-center justify-center border border-gray-200"
+                      style={{
+                        clipPath: "polygon(8px 0%, calc(100% - 8px) 0%, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0% 50%)"
+                      }}
+                    >
+                      {slide.btn1Text}
+                    </button>
+                  </div>
+                )
               )}
             </div>
-          </div>
+          )}
 
           {/* Previous / Next Arrow Controls */}
           <button
@@ -475,16 +653,16 @@ const Home = () => {
             <ArrowRight className="w-4 h-4" weight="bold" style={{ color: "#FFFFFF" }} />
           </button>
 
-          {/* Pagination Indicators (Active: CG39 Red, Inactive: Light Gray) */}
-          <div className="absolute bottom-4 left-0 right-0 z-40 flex justify-center items-center gap-2">
+          {/* Pagination Indicators (Active: White, Inactive: Semi-transparent White) */}
+          <div className="absolute bottom-5 left-0 right-0 z-40 flex justify-center items-center gap-2">
             {carouselSlides.map((_, idx) => (
               <button
                 key={idx}
                 onClick={() => setCarouselIndex(idx)}
-                className={`rounded-full transition-all duration-300 ${
+                className={`w-2 h-2 rounded-full transition-all duration-300 ${
                   idx === carouselIndex 
-                    ? "bg-[#E50909] w-6 h-2" 
-                    : "bg-white/40 hover:bg-white/70 w-2 h-2"
+                    ? "bg-white scale-110 w-2.5 h-2.5" 
+                    : "bg-white/40 hover:bg-white/70"
                 }`}
                 aria-label={`Go to slide ${idx + 1}`}
               />
@@ -497,39 +675,34 @@ const Home = () => {
 
   // Horizontal Circular Category & Platform Navigation Row (Monochrome & Real Data)
   const renderDiscoveryRail = () => {
-    const platformItems = [
+    const navItems = [
       { label: "Steam", icon: FaSteam, path: "/games?platform=Steam" },
-      { label: "Games & DLCs", icon: Gamepad2, path: "/games" },
-      { label: "Steam Accounts", icon: FaSteam, path: "/games?platform=Steam&product_type=account" },
+      { label: "Epic Games", icon: SiEpicgames, path: "/games?platform=Epic Games" },
       { label: "PlayStation", icon: FaPlaystation, path: "/games?platform=PlayStation" },
       { label: "Xbox", icon: FaXbox, path: "/games?platform=Xbox" },
-      { label: "Deals", icon: Tag, path: "/offers" },
+      { label: "Nintendo", icon: BsNintendoSwitch, path: "/games?platform=Nintendo" },
+      { label: "EA", icon: SiEa, path: "/games?platform=EA" },
+      { label: "Ubisoft", icon: SiUbisoft, path: "/games?platform=Ubisoft" },
+      { label: "Battle.net", icon: SiBattledotnet, path: "/games?platform=Battle.net" },
+      { label: "Rockstar Games", icon: SiRockstargames, path: "/games?platform=Rockstar Games" },
+      { label: "GOG", icon: SiGogdotcom, path: "/games?platform=GOG" },
     ];
-
-    // Include top active store categories dynamically
-    const activeTopCategories = categories.slice(0, 4).map(cat => ({
-      label: cat.name,
-      icon: getCategoryIcon(cat.name),
-      path: `/games?category=${cat.id}`
-    }));
-
-    const navItems = [...platformItems, ...activeTopCategories];
 
     return (
       <div className="w-full bg-white py-5 select-none overflow-x-auto scrollbar-none">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-start md:justify-center gap-6 md:gap-8">
+        <div className="max-w-7xl mx-auto px-4 pr-10 sm:px-6 flex items-center justify-start md:justify-center gap-2 sm:gap-4 md:gap-6">
           {navItems.map((item, idx) => {
             const Icon = item.icon;
             return (
               <Link
                 key={idx}
                 to={item.path}
-                className="group flex flex-col items-center gap-2 shrink-0 transition"
+                className="group flex flex-col items-center gap-2 shrink-0 transition text-center w-[72px] sm:w-[80px] md:w-24"
               >
-                <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-[#FAFAFA] group-hover:bg-[#111111] border border-[#E5E5E5] group-hover:border-[#111111] flex items-center justify-center shadow-sm group-hover:shadow-md transition-all duration-200 group-hover:scale-105">
+                <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-[#FAFAFA] group-hover:bg-zinc-900 border border-[#E5E5E5] group-hover:border-zinc-900 flex items-center justify-center shadow-sm group-hover:shadow-md transition-all duration-200 group-hover:scale-105">
                   <Icon className="w-5 h-5 md:w-6 md:h-6 text-[#222222] group-hover:text-white transition-colors" />
                 </div>
-                <span className="text-[11px] md:text-xs font-semibold text-[#222222] group-hover:text-[#111111] transition-colors whitespace-nowrap">
+                <span className="text-[10px] md:text-xs font-semibold text-[#222222] group-hover:text-[#111111] transition-colors whitespace-normal leading-tight text-center max-w-full">
                   {item.label}
                 </span>
               </Link>
@@ -542,97 +715,138 @@ const Home = () => {
 
   // Compact Promotional Deal Grid (High Contrast, Translucent Price Container & 100% Legibility)
   const renderDealBanners = () => {
-    // Select top 6 games with highest discount or top featured deals from real database
-    const promoGames = [...games]
-      .filter(g => g.in_stock !== false)
-      .sort((a, b) => {
-        const discA = a.steam_price > a.price ? (a.steam_price - a.price) / a.steam_price : 0;
-        const discB = b.steam_price > b.price ? (b.steam_price - b.price) / b.steam_price : 0;
-        return discB - discA;
-      })
-      .slice(0, 6);
+    const promoBanners = games.filter(g => g.categories?.name?.toLowerCase() === "promo banners");
 
-    if (promoGames.length === 0) return null;
+    if (promoBanners.length > 0) {
+      return (
+        <section className="py-3 px-4 sm:px-6 max-w-7xl mx-auto w-full select-none mb-8">
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
+            {promoBanners.slice(0, 6).map((banner) => (
+              <div
+                key={banner.id}
+                onClick={() => {
+                  if (banner.description && banner.description.startsWith("/")) {
+                    navigate(banner.description);
+                  } else {
+                    navigate(`/game/${banner.id}`);
+                  }
+                }}
+                className="group relative overflow-hidden rounded-[16px] sm:rounded-[20px] border border-[#222222] h-[95px] xs:h-[110px] sm:h-[135px] md:h-[155px] cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]"
+              >
+                <img 
+                  src={banner.image_url} 
+                  alt={banner.title} 
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                />
+                {/* Bottom Red-to-White-to-Red Gradient Accent Bar */}
+                <div 
+                  className="absolute bottom-0 left-0 right-0 h-[3.5px] sm:h-[4.5px] w-full z-10 pointer-events-none"
+                  style={{
+                    background: "linear-gradient(90deg, #E10600 0%, #FF5A5A 22%, #FFFFFF 50%, #FF5A5A 78%, #E10600 100%)",
+                    boxShadow: "0 -1px 8px rgba(225, 6, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.8)"
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      );
+    }
+
+    const promoCards = [
+      {
+        title: "XBOX",
+        discount: "-90%",
+        discountBg: "bg-[#96F30E] text-black", // Lime green block
+        bg: "bg-[#101010] border-[#222222] hover:border-[#96F30E]/50",
+        logo: FaXbox,
+        logoColor: "text-[#96F30E]",
+        path: "/games?search=xbox"
+      },
+      {
+        title: "SEAL PASS",
+        discount: "SAVE MORE NOW!",
+        discountBg: "bg-gradient-to-r from-[#D0006E] to-[#800040] text-white text-[8px] xs:text-[9px] font-extrabold uppercase rounded-full shadow-sm border border-[#FF3399]/20",
+        bg: "bg-gradient-to-br from-[#4A154B] to-[#1E0620] border-[#5A255B]/40 hover:border-[#D0006E]/50",
+        logo: Tag,
+        logoColor: "text-white/40",
+        path: "/games?search=seal"
+      },
+      {
+        title: "Spotify Premium",
+        discount: "-60%",
+        discountBg: "bg-white text-black",
+        bg: "bg-[#1AA34A] border-[#22C55E]/30 hover:border-[#1ED760]/60",
+        logo: FaSpotify,
+        logoColor: "text-white",
+        path: "/games?search=spotify"
+      },
+      {
+        title: "YouTube Premium",
+        discount: "-60%",
+        discountBg: "bg-[#1D4ED8] text-white text-[9px] xs:text-[10px] px-2.5 py-0.5 rounded-full font-bold", // Blue pill
+        bg: "bg-gradient-to-br from-[#1E293B] to-[#0F172A] border-[#334155]/50 hover:border-[#EF4444]/40",
+        logo: FaYoutube,
+        logoColor: "text-[#FF0000]",
+        path: "/games?search=youtube"
+      },
+      {
+        title: "PlayStation",
+        discount: "-70%",
+        discountBg: "bg-white text-[#003087] text-[10px] xs:text-xs font-black px-3.5 py-1 rounded-full", // Oval white pill
+        bg: "bg-[#003087] border-[#0043C0]/40 hover:border-[#0070D1]/60",
+        logo: FaPlaystation,
+        logoColor: "text-white",
+        path: "/games?search=playstation"
+      },
+      {
+        title: "STEAM ACCOUNTS SALE",
+        discount: "-80%",
+        discountBg: "bg-[#4c6c2b] text-[#a1f13b] text-[10px] xs:text-xs font-black px-2 py-0.5 rounded", // Dark green block with lime text
+        bg: "bg-gradient-to-br from-[#171a21] to-[#1b2838] border-[#2a475e]/40 hover:border-[#66c0f4]/40",
+        logo: FaSteam,
+        logoColor: "text-[#66c0f4]",
+        path: "/games?product_type=account"
+      }
+    ];
 
     return (
       <section className="py-3 px-4 sm:px-6 max-w-7xl mx-auto w-full select-none mb-8">
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-3.5 md:gap-5">
-          {promoGames.map((game) => {
-            const discountPct = game.steam_price > game.price 
-              ? Math.round(((game.steam_price - game.price) / game.steam_price) * 100)
-              : (game.discount_percent || 0);
-
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
+          {promoCards.map((card, idx) => {
+            const Icon = card.logo;
             return (
               <div
-                key={game.id}
-                onClick={() => navigate(`/game/${game.id}`)}
-                className="relative overflow-hidden rounded-[20px] bg-[#111318] border border-[#222530] hover:border-[#E50909] h-[135px] sm:h-[145px] md:h-[155px] flex flex-col justify-between p-4 md:p-5 cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] group"
+                key={idx}
+                onClick={() => navigate(card.path)}
+                className={`relative overflow-hidden rounded-[16px] sm:rounded-[20px] border ${card.bg} h-[95px] xs:h-[110px] sm:h-[135px] md:h-[155px] flex flex-col justify-between p-2.5 xs:p-3 sm:p-4 md:p-5 cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] group`}
               >
-                {/* 100% Natural Game Artwork */}
-                <div 
-                  className="absolute inset-0 bg-cover bg-center transition-transform duration-300 group-hover:scale-105 pointer-events-none"
-                  style={{ 
-                    backgroundImage: `url('${game.image_url || DEFAULT_BG_IMAGES[0]}')`,
-                  }}
-                />
-
-                {/* Localized Bottom/Left Gradient for 100% Text Readability */}
-                <div 
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    background: "linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.10) 70%, transparent 100%)"
-                  }}
-                />
-
-                {/* Top-Right Arrow Action */}
-                <div 
-                  className="absolute top-3.5 right-3.5 z-20 w-7 h-7 md:w-8 md:h-8 rounded-full flex items-center justify-center transition-all shadow-md group-hover:bg-[#E50909] group-hover:border-[#E50909]"
-                  style={{
-                    backgroundColor: "rgba(0,0,0,0.65)",
-                    border: "1px solid rgba(255,255,255,0.70)",
-                  }}
-                >
-                  <ArrowRight className="w-3.5 h-3.5" weight="bold" style={{ color: "#FFFFFF" }} />
+                {/* Logo Container (No text overlay) */}
+                <div className="flex items-center">
+                  {Icon && <Icon className={`w-5 h-5 xs:w-6 xs:h-6 sm:w-7 sm:h-7 shrink-0 ${card.logoColor}`} />}
                 </div>
 
-                {/* Top Game Title */}
-                <div className="relative z-10 max-w-[72%] sm:max-w-[68%] pt-1">
-                  <h3 
-                    className="text-[#F5F1E8] text-xs sm:text-sm md:text-[15px] font-bold tracking-tight leading-snug truncate"
-                    style={{ color: "#F5F1E8", textShadow: "0 1px 4px rgba(0,0,0,0.8)" }}
-                  >
-                    {game.title}
-                  </h3>
-                </div>
-
-                {/* Bottom Pricing & Discount Badge */}
-                <div className="relative z-10 flex items-center gap-2.5">
-                  {discountPct > 0 && (
-                    <span 
-                      className="bg-[#E50909] font-black text-xs md:text-sm px-2.5 py-1.5 rounded-lg shadow-md shrink-0"
-                      style={{ color: "#FFFFFF" }}
-                    >
-                      -{discountPct}%
+                {/* Bottom Discount */}
+                <div className="flex items-center mt-auto">
+                  {card.discountBg.startsWith("bg-") ? (
+                    <span className={`${card.discountBg} font-black text-[9px] xs:text-[11px] sm:text-xs md:text-sm px-1.5 xs:px-2 sm:px-2.5 py-0.5 xs:py-1 rounded shadow-sm`}>
+                      {card.discount}
+                    </span>
+                  ) : (
+                    <span className={card.discountBg}>
+                      {card.discount}
                     </span>
                   )}
-                  {/* Subtle Translucent Dark Price Container */}
-                  <div 
-                    className="flex items-baseline gap-2 px-3 py-1.5 rounded-[10px] shadow-sm backdrop-blur-sm"
-                    style={{
-                      backgroundColor: "rgba(15,15,15,0.75)",
-                      border: "1px solid rgba(255,255,255,0.25)",
-                    }}
-                  >
-                    <span className="font-bold text-sm md:text-base drop-shadow" style={{ color: "#FFFFFF" }}>
-                      ₹{game.price}
-                    </span>
-                    {game.steam_price > game.price && (
-                      <span className="line-through text-xs drop-shadow" style={{ color: "#D9D9D9" }}>
-                        ₹{game.steam_price}
-                      </span>
-                    )}
-                  </div>
                 </div>
+
+                {/* Bottom Red-to-White-to-Red Gradient Accent Bar */}
+                <div 
+                  className="absolute bottom-0 left-0 right-0 h-[3.5px] sm:h-[4.5px] w-full z-10 pointer-events-none"
+                  style={{
+                    background: "linear-gradient(90deg, #E10600 0%, #FF5A5A 22%, #FFFFFF 50%, #FF5A5A 78%, #E10600 100%)",
+                    boxShadow: "0 -1px 8px rgba(225, 6, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.8)"
+                  }}
+                />
               </div>
             );
           })}
@@ -694,7 +908,7 @@ const Home = () => {
       <section className="py-8 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto">
           <SectionHeader 
-            eyebrow="Staff Picks" 
+            eyebrow="Most Played" 
             title="Trending" 
             accent="Now" 
             action="Browse Catalog" 
@@ -830,7 +1044,7 @@ const Home = () => {
             </div>
             <button
               onClick={() => navigate("/offers")}
-              className="bg-[#FF0000] hover:bg-[#CC0000] text-[#FFFFFF] text-xs font-black uppercase tracking-wider px-5 py-3 rounded-lg transition active:scale-[0.98] shrink-0 relative z-20 shadow-md shadow-[#FF0000]/10 border border-[#FF0000]"
+              className="bg-[#FF0000] hover:bg-[#CC0000] text-[#FFFFFF] text-xs font-black uppercase tracking-wider px-5 py-3 rounded-lg transition active:scale-[0.98] shrink-0 relative z-20 shadow-md border border-[#FF0000]"
             >
               Explore Deals
             </button>
@@ -940,7 +1154,7 @@ const Home = () => {
           <div className="flex gap-3 justify-center items-center">
             <button
               onClick={() => navigate("/games")}
-              className="bg-[#E10600] hover:bg-[#ff1a13] text-white font-bold px-6 py-3 rounded-xl text-xs uppercase tracking-wider transition active:scale-[0.98] min-h-[40px] shadow-md shadow-[#E10600]/10"
+              className="bg-[#E10600] hover:bg-[#ff1a13] text-white font-bold px-6 py-3 rounded-xl text-xs uppercase tracking-wider transition active:scale-[0.98] min-h-[40px] shadow-md"
             >
               Shop Games
             </button>
@@ -972,7 +1186,7 @@ const Home = () => {
             href="https://wa.me/916379490178"
             target="_blank"
             rel="noopener noreferrer"
-            className="bg-[#E10600] hover:bg-[#C80500] text-white font-bold px-6 rounded-xl text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-md shadow-[#E10600]/10 h-11 min-h-[44px] min-w-[140px] active:scale-[0.98]"
+            className="bg-[#E10600] hover:bg-[#C80500] text-white font-bold px-6 rounded-xl text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-md h-11 min-h-[44px] min-w-[140px] active:scale-[0.98]"
           >
             <FaWhatsapp className="w-4 h-4" /> WhatsApp
           </a>
@@ -1022,6 +1236,47 @@ const Home = () => {
     </section>
   );
 
+  // Infinite scroll proof images slider
+  const renderProofSlider = () => {
+    // Duplicate the array to create a seamless infinite loop
+    const doubleProofs = [...proofImages, ...proofImages];
+    return (
+      <section className="py-10 bg-white border-b border-[#E5E5E5] select-none overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 mb-6">
+          <SectionHeader 
+            eyebrow="Success Proofs" 
+            title="Delivered &" 
+            accent="Verified" 
+          />
+        </div>
+        
+        <div className="relative w-full overflow-hidden">
+          {/* Left/Right fading gradients for premium aesthetic */}
+          <div className="absolute left-0 top-0 bottom-0 w-12 sm:w-24 bg-gradient-to-r from-white to-transparent z-10 pointer-events-none" />
+          <div className="absolute right-0 top-0 bottom-0 w-12 sm:w-24 bg-gradient-to-l from-white to-transparent z-10 pointer-events-none" />
+          
+          <div className="proof-marquee-container py-2">
+            <div className="proof-marquee-track">
+              {doubleProofs.map((src, idx) => (
+                <div 
+                  key={idx} 
+                  className="w-[140px] sm:w-[170px] h-[250px] sm:h-[300px] mx-2 sm:mx-3 shrink-0 rounded-2xl overflow-hidden border border-[#E5E5E5] bg-white shadow-sm hover:border-[#E10600] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 cursor-pointer"
+                >
+                  <img 
+                    src={src} 
+                    alt={`Delivered order proof ${idx + 1}`} 
+                    className="w-full h-full object-cover select-none pointer-events-none"
+                    loading="lazy"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div className="bg-white text-[#111111] overflow-x-hidden min-h-screen animate-page-section">
       
@@ -1063,6 +1318,7 @@ const Home = () => {
 
       {/* CUSTOMER REVIEWS & SUPPORT */}
       {renderReviews()}
+      {renderProofSlider()}
       {renderSupportCTA()}
 
       {/* 13. FOOTER (Handled in App.js layout) */}

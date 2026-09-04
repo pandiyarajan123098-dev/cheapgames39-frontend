@@ -6,7 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { useWishlist } from "../context/WishlistContext";
 import { notify } from "../utils/notify";
 import { AddToCartButton } from "./AddToCartButton";
-import steamIcon from "../assets/steam.png";
+import { PlatformBadge, getPlatformAccountType } from "./PlatformBadge";
 
 let globalStaggerCount = 0;
 let globalStaggerTimeout = null;
@@ -64,11 +64,19 @@ export const GameCard = ({ game, onWishlistRemove }) => {
     };
   }, []);
 
+  if (!game) return null;
+
   /* ================= SAFE VALUES ================= */
   const steamPrice = typeof game?.steam_price === "number" ? game.steam_price : 0;
   const salePrice = typeof game?.price === "number" ? game.price : 0;
   const imageUrl = game?.image_url || "/placeholder.jpg";
-  const categoryName = game?.categories?.name || "No Category";
+  const categoryName =
+    game?.categories?.name ||
+    (Array.isArray(game?.categories) && game.categories[0]?.name) ||
+    game?.category?.name ||
+    (typeof game?.category === "string" ? game.category : null) ||
+    (typeof game?.category_name === "string" ? game.category_name : null) ||
+    "No Category";
   const isOutOfStock = game?.in_stock === false;
   const wishlisted = isGameInWishlist(game.id);
 
@@ -86,7 +94,7 @@ export const GameCard = ({ game, onWishlistRemove }) => {
       navigate("/login");
       throw new Error("Login required");
     }
-    await addToCart(game.id);
+    await addToCart(game.id, 1, game);
     // Success feedback is handled by the button's Cart → Check icon transition
   };
 
@@ -103,7 +111,7 @@ export const GameCard = ({ game, onWishlistRemove }) => {
       await onWishlistRemove(game.id);
       return;
     }
-    await toggleWishlist(game.id);
+    await toggleWishlist(game.id, game);
     if (wasWishlisted) {
       notify.removedFromWishlist(game?.title);
     } else {
@@ -154,8 +162,8 @@ export const GameCard = ({ game, onWishlistRemove }) => {
         </button>
 
         {/* PLATFORM BADGE */}
-        <div className="cg39-platform-badge" title="Platform Supported">
-          <img src={steamIcon} alt="Steam Logo" className="w-4 h-4 object-contain" />
+        <div className="cg39-platform-badge" title={`Platform: ${game?.platforms?.name || game?.platform || "Game Platform"}`}>
+          <PlatformBadge platform={game?.platforms?.name || game?.platform} showName={false} imgSize="w-3.5 h-3.5" />
         </div>
 
         {/* GAME COVER IMAGE */}
@@ -174,15 +182,21 @@ export const GameCard = ({ game, onWishlistRemove }) => {
       {/* CARD CONTENT */}
       <div className="cg39-card-content">
         
-        {/* CATEGORY */}
-        <p className="cg39-card-category">
-          {categoryName}
-        </p>
+        {/* CATEGORY & PLATFORM BADGE */}
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="cg39-card-category truncate">{categoryName}</span>
+          <PlatformBadge platform={game?.platforms?.name || game?.platform} showName={true} className="scale-90 origin-right text-[10px]" />
+        </div>
 
         {/* TITLE */}
         <h3 className="cg39-card-title group-hover:text-[#E00000] transition-colors duration-200">
           {game?.title}
         </h3>
+
+        {/* ACCOUNT TYPE */}
+        <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider mb-2">
+          {getPlatformAccountType(game?.platforms?.name || game?.platform)}
+        </p>
 
         {/* PRICE BLOCK */}
         <div className="cg39-price-block">

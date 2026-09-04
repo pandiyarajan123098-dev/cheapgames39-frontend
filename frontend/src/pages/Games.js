@@ -17,7 +17,7 @@ import {
   Shield,
   Car,
   Ghost as Skull,
-  Ghost as Flame,
+  Flame,
   GameController as Gamepad,
   GameController as Gamepad2,
   Headset as Headphones,
@@ -26,7 +26,33 @@ import {
   Gift,
   MapTrifold as Map,
   Ghost,
-  Sword as Dumbbell
+  Sword as Dumbbell,
+  Brain,
+  Cpu,
+  Trophy,
+  Target,
+  Users,
+  Handshake,
+  Sparkle,
+  Stairs,
+  PuzzlePiece,
+  Crown,
+  Cube,
+  EyeSlash,
+  RocketLaunch,
+  Hourglass,
+  Smiley,
+  Star,
+  DiceFive,
+  Cards,
+  Buildings,
+  Sun,
+  BookOpen,
+  MusicNotes,
+  Briefcase,
+  Anchor,
+  Key,
+  Globe
 } from "@phosphor-icons/react";
 import { FaWhatsapp } from "react-icons/fa";
 import { GameCard } from "../components/GameCard";
@@ -36,7 +62,7 @@ import { Breadcrumbs } from "../components/Breadcrumbs";
 const API = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
 const LIMIT = 12; // 12 items fills 4-column and 3-column grids perfectly!
 
-const PLATFORM_OPTIONS = [
+const FALLBACK_PLATFORMS = [
   "Steam",
   "Epic Games",
   "PlayStation",
@@ -52,6 +78,11 @@ const PLATFORM_OPTIONS = [
 const Games = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [platforms, setPlatforms] = useState([]);
+
+  const platformsList = useMemo(() => {
+    return platforms.map(p => p.name);
+  }, [platforms]);
 
   // Extract filters from URL query parameters (URL STATE SYNCHRONIZATION)
   const searchVal = searchParams.get("search") || "";
@@ -64,6 +95,7 @@ const Games = () => {
   const pageVal = parseInt(searchParams.get("page") || "0", 10);
 
   const [allGames, setAllGames] = useState([]);
+  const [totalGamesCount, setTotalGamesCount] = useState(0);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -76,17 +108,52 @@ const Games = () => {
     setLocalSearch(searchVal);
   }, [searchVal]);
 
-  /* ================= FETCH GAMES & CATEGORIES ================= */
+  /* ================= FETCH CATEGORIES ONCE ================= */
   useEffect(() => {
-    const loadData = async () => {
+    const loadCategories = async () => {
+      try {
+        const res = await axios.get(`${API}/api/categories`);
+        setCategories(res.data || []);
+      } catch (err) {
+        console.error("Categories fetch error:", err);
+      }
+    };
+    loadCategories();
+  }, []);
+
+  /* ================= FETCH PLATFORMS ONCE ================= */
+  useEffect(() => {
+    const loadPlatforms = async () => {
+      try {
+        const res = await axios.get(`${API}/api/platforms`);
+        setPlatforms(res.data || []);
+      } catch (err) {
+        console.error("Platforms fetch error:", err);
+      }
+    };
+    loadPlatforms();
+  }, []);
+
+  /* ================= FETCH PAGINATED GAMES ================= */
+  useEffect(() => {
+    const loadGames = async () => {
       try {
         setLoading(true);
-        const [gamesRes, catsRes] = await Promise.all([
-          axios.get(`${API}/api/games`),
-          axios.get(`${API}/api/categories`)
-        ]);
-        setAllGames(gamesRes.data || []);
-        setCategories(catsRes.data || []);
+        const res = await axios.get(`${API}/api/games`, {
+          params: {
+            page: pageVal,
+            limit: LIMIT,
+            search: searchVal,
+            category: categoryVal,
+            platform: platformVal,
+            product_type: productTypeVal,
+            maxPrice: maxPriceVal,
+            minSteamPrice: minSteamPriceVal,
+            sortBy: sortByVal
+          }
+        });
+        setAllGames(res.data?.games || []);
+        setTotalGamesCount(res.data?.total || 0);
       } catch (err) {
         console.error("Games page fetch error:", err);
         setError("Failed to load catalog games");
@@ -94,8 +161,8 @@ const Games = () => {
         setLoading(false);
       }
     };
-    loadData();
-  }, []);
+    loadGames();
+  }, [pageVal, searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal]);
 
   /* ================= URL FILTER MUTATOR ================= */
   const handleFilterChange = (keyOrObject, value) => {
@@ -161,88 +228,11 @@ const Games = () => {
   };
 
   /* ================= COMBINED FILTER & SORT LOGIC ================= */
-  const filteredGames = useMemo(() => {
-    let result = [...allGames];
-
-    // 1. Search Query Match
-    if (searchVal) {
-      const q = searchVal.toLowerCase();
-      result = result.filter(g => 
-        g.title?.toLowerCase().includes(q) || 
-        g.description?.toLowerCase().includes(q) ||
-        g.categories?.name?.toLowerCase().includes(q)
-      );
-    }
-
-    // 2. Category Filter
-    if (categoryVal) {
-      const match = categories.find(
-        c => String(c.id) === String(categoryVal) || 
-             c.name.toLowerCase() === String(categoryVal).toLowerCase()
-      );
-      if (match) {
-        result = result.filter(g => String(g.category_id) === String(match.id));
-      } else {
-        result = result.filter(g => String(g.category_id) === String(categoryVal));
-      }
-    }
-
-    // 3. Platform Filter (Real Product Data Filter)
-    if (platformVal) {
-      result = result.filter(g => {
-        const p = (g.platform || "Steam").toLowerCase();
-        return p === platformVal.toLowerCase();
-      });
-    }
-
-    // 4. Product Type Filter (game, account, dlc)
-    if (productTypeVal) {
-      result = result.filter(g => {
-        const pt = (g.product_type || "game").toLowerCase();
-        if (productTypeVal === "game") return pt === "game" || (!g.is_bundle && !g.title?.toLowerCase().includes("account") && !g.title?.toLowerCase().includes("dlc"));
-        if (productTypeVal === "account") return pt === "account" || g.title?.toLowerCase().includes("account");
-        if (productTypeVal === "dlc") return pt === "dlc" || g.title?.toLowerCase().includes("dlc") || g.title?.toLowerCase().includes("expansion");
-        return true;
-      });
-    }
-
-    // 5. Price Filter (maxPrice)
-    if (maxPriceVal) {
-      result = result.filter(g => g.price <= Number(maxPriceVal));
-    }
-
-    // 6. AAA Deals (minSteamPrice)
-    if (minSteamPriceVal) {
-      result = result.filter(g => g.steam_price >= Number(minSteamPriceVal));
-    }
-
-    // 7. Sorting Controls
-    if (sortByVal === "price_asc") {
-      result.sort((a, b) => a.price - b.price);
-    } else if (sortByVal === "price_desc") {
-      result.sort((a, b) => b.price - a.price);
-    } else if (sortByVal === "newest") {
-      result.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    } else if (sortByVal === "discount") {
-      result.sort((a, b) => {
-        const discA = a.steam_price > a.price ? (a.steam_price - a.price) / a.steam_price : 0;
-        const discB = b.steam_price > b.price ? (b.steam_price - b.price) / b.steam_price : 0;
-        return discB - discA;
-      });
-    } else {
-      // Default: Recommended / Sort display order
-      result.sort((a, b) => (a.display_order || 999) - (b.display_order || 999));
-    }
-
-    return result;
-  }, [allGames, categories, searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal]);
+  const filteredGames = allGames;
 
   // Pagination bounds
-  const totalPages = Math.ceil(filteredGames.length / LIMIT);
-  const paginatedGames = useMemo(() => {
-    const startIndex = pageVal * LIMIT;
-    return filteredGames.slice(startIndex, startIndex + LIMIT);
-  }, [filteredGames, pageVal]);
+  const totalPages = Math.ceil(totalGamesCount / LIMIT);
+  const paginatedGames = allGames;
 
   // Debounce search input to prevent back-stack bloat and query lag
   useEffect(() => {
@@ -299,16 +289,55 @@ const Games = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Map category names to appropriate Lucide icons
+  // Map category names to appropriate Phosphor icons
   const categoryIconMap = {
+    "bundle": Package,
     "action": Swords,
-    "open world": Map,
-    "rpg": Shield,
-    "racing": Car,
-    "horror": Ghost,
-    "survival": Ghost,
-    "fighting": Dumbbell,
     "adventure": Compass,
+    "rpg": Shield,
+    "strategy": Brain,
+    "simulation": Cpu,
+    "sports": Trophy,
+    "racing": Car,
+    "fps": Target,
+    "tps": Target,
+    "horror": Ghost,
+    "open world": Map,
+    "survival": Flame,
+    "multiplayer": Users,
+    "co-op": Handshake,
+    "indie": Sparkle,
+    "platformer": Stairs,
+    "puzzle": PuzzlePiece,
+    "fighting": Dumbbell,
+    "battle royale": Crown,
+    "sandbox": Cube,
+    "stealth": EyeSlash,
+    "sci-fi": RocketLaunch,
+    "fantasy": Sparkle,
+    "historical": Hourglass,
+    "vr": Gamepad2,
+    "casual": Smiley,
+    "anime": Star,
+    "roguelike": DiceFive,
+    "mmorpg": ShieldCheck,
+    "card": Cards,
+    "turn based": Hourglass,
+    "city builder": Buildings,
+    "military": Swords,
+    "cyberpunk": Cpu,
+    "western": Sun,
+    "educational": BookOpen,
+    "music": MusicNotes,
+    "driving": Car,
+    "management": Briefcase,
+    "detective": Search,
+    "zombie": Skull,
+    "space": Globe,
+    "naval": Anchor,
+    "hack and slash": Swords,
+    "metroidvania": Key,
+    "soulslike": Flame,
     "steam": Gamepad2,
     "pc": Gamepad2,
   };
@@ -617,7 +646,7 @@ const Games = () => {
               aria-label="Filter by Platform"
             >
               <option value="">All Platforms</option>
-              {PLATFORM_OPTIONS.map((plat) => (
+              {platformsList.map((plat) => (
                 <option key={plat} value={plat}>{plat}</option>
               ))}
             </select>
@@ -770,8 +799,8 @@ const Games = () => {
         {/* EMPTY STATE */}
         {!loading && paginatedGames.length === 0 && !error && (
           <div className="text-center py-20 bg-[#0d0d0d] border border-white/8 rounded-3xl p-8 max-w-lg mx-auto shadow-xl select-none">
-            <div className="bg-black/30 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 border border-white/5">
-              <Search className="w-7 h-7 text-zinc-600" />
+            <div className="bg-[#FAFAFA] border border-[#E5E5E5] w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 shadow-sm">
+              <Search className="w-7 h-7 text-[#E10600]" />
             </div>
             <h3 className="text-2xl font-bold mb-2 uppercase tracking-tight text-white">NO GAMES FOUND</h3>
             <p className="text-gray-400 text-xs mb-6 uppercase tracking-wider max-w-xs mx-auto leading-normal">
@@ -888,7 +917,7 @@ const Games = () => {
                   aria-label="Select Platform"
                 >
                   <option value="">All Platforms</option>
-                  {PLATFORM_OPTIONS.map((plat) => (
+                  {platformsList.map((plat) => (
                     <option key={plat} value={plat}>{plat}</option>
                   ))}
                 </select>

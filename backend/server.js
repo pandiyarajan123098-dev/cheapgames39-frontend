@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 const { createClient } = require("@supabase/supabase-js");
 const helmet = require("helmet");
+const path = require("path");
 const app = express();
 const rateLimit = require("express-rate-limit");
 app.disable("x-powered-by");
@@ -49,12 +50,65 @@ const orderLimiter = rateLimit({
   },
 });
 
+const wishlistLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 30 : 10000,
+  message: {
+    error: "Too many wishlist attempts.",
+  },
+});
+
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 10 : 10000,
+  message: {
+    error: "Too many upload attempts. Please try again in a few minutes.",
+  },
+});
+
+/* ================= IN-MEMORY CACHE ================= */
+const cache = {
+  games: null,
+  gamesTime: 0,
+  gamesWithBanners: null,
+  gamesWithBannersTime: 0,
+  categories: null,
+  categoriesTime: 0,
+  settings: null,
+  settingsTime: 0,
+};
+const CACHE_DURATION = 60 * 1000; // 1 minute cache duration
+
+const clearCache = (key) => {
+  if (key) {
+    if (key === "games") {
+      cache.games = null;
+      cache.gamesTime = 0;
+      cache.gamesWithBanners = null;
+      cache.gamesWithBannersTime = 0;
+    } else {
+      cache[key] = null;
+      cache[`${key}Time`] = 0;
+    }
+  } else {
+    cache.games = null;
+    cache.gamesTime = 0;
+    cache.gamesWithBanners = null;
+    cache.gamesWithBannersTime = 0;
+    cache.categories = null;
+    cache.categoriesTime = 0;
+    cache.settings = null;
+    cache.settingsTime = 0;
+  }
+};
+
 /* =====================================================
    ================= MIDDLEWARE ========================
 ===================================================== */
 
 const allowedOrigins = [
   "http://localhost:3000",
+  "http://127.0.0.1:3000",
   "https://cheapgames39store.shop",
   "https://www.cheapgames39store.shop"
 ];
@@ -69,13 +123,26 @@ if (process.env.CORS_ORIGINS) {
 
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const isLocal = origin.startsWith("http://localhost:") ||
+                      origin.startsWith("http://127.0.0.1:") ||
+                      /^http:\/\/192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+                      /^http:\/\/10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+                      /^http:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin);
+      if (isLocal || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error("Not allowed by CORS"));
+      }
+    },
     credentials: true,
   })
 );
 
 // 🔥 VERY IMPORTANT (You forgot this)
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "10mb" }));
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 app.use(apiLimiter);
 
@@ -98,6 +165,92 @@ const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY
 );
+
+const initializeStorageBucket = async () => {
+  try {
+    const { data: buckets, error: listError } = await supabase.storage.listBuckets();
+    if (listError) {
+      console.error("Error listing storage buckets on startup:", listError.message);
+      return;
+    }
+    const hasAssetsBucket = buckets.some(b => b.name === "cg39-assets");
+    if (!hasAssetsBucket) {
+      console.log("Creating public storage bucket 'cg39-assets'...");
+      const { error: createError } = await supabase.storage.createBucket("cg39-assets", {
+        public: true,
+        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+        fileSizeLimit: 5242880
+      });
+      if (createError) {
+        console.error("Failed to create storage bucket:", createError.message);
+      } else {
+        console.log("Storage bucket 'cg39-assets' created successfully.");
+      }
+    }
+  } catch (err) {
+    console.error("Error during storage initialization:", err.message);
+  }
+};
+
+/* ================= FAILSAFE ORDER COLUMN PACKAGING FALLBACK ================= */
+const parseOrderAddressJSON = (addressString) => {
+  if (addressString && addressString.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(addressString);
+      if (parsed && typeof parsed === "object") {
+        return {
+          address: parsed.address || "",
+          delivery_details: parsed.delivery_details || null,
+          delivery_method: parsed.delivery_method || "WhatsApp",
+          admin_notes: parsed.admin_notes || null,
+          payment_status: parsed.payment_status || "pending"
+        };
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+  return {
+    address: addressString || "",
+    delivery_details: null,
+    delivery_method: "WhatsApp",
+    admin_notes: null,
+    payment_status: "pending"
+  };
+};
+
+const parseOrderFailsafe = (o) => {
+  if (!o) return o;
+  const copy = { ...o };
+
+  // Set default values for possibly missing columns
+  if (copy.payment_status === undefined) copy.payment_status = (copy.status === "completed" || copy.status === "delivered") ? "paid" : "pending";
+  if (copy.delivery_method === undefined) copy.delivery_method = "WhatsApp";
+  if (copy.delivery_details === undefined) copy.delivery_details = null;
+  if (copy.admin_notes === undefined) copy.admin_notes = null;
+
+  if (copy.billing_address && copy.billing_address.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(copy.billing_address);
+      if (parsed && typeof parsed === "object") {
+        copy.billing_address = parsed.address || "";
+        if (parsed.delivery_details !== undefined) copy.delivery_details = parsed.delivery_details;
+        if (parsed.delivery_method !== undefined) copy.delivery_method = parsed.delivery_method;
+        if (parsed.admin_notes !== undefined) copy.admin_notes = parsed.admin_notes;
+        if (parsed.payment_status !== undefined) {
+          copy.payment_status = parsed.payment_status;
+        } else {
+          if (copy.status === "completed" || copy.status === "delivered") {
+            copy.payment_status = "paid";
+          }
+        }
+      }
+    } catch (e) {
+      // not a json package, leave as is
+    }
+  }
+  return copy;
+};
 
 /* =====================================================
    ================= AUTH MIDDLEWARE ===================
@@ -167,6 +320,105 @@ function isValidUUID(str) {
   return typeof str === "string" && UUID_REGEX.test(str);
 }
 
+const validateUTR = (utr) => {
+  if (!utr || typeof utr !== "string") return false;
+  const trimmed = utr.trim();
+  const regex = /^[a-zA-Z0-9]{8,35}$/;
+  return regex.test(trimmed);
+};
+
+const validateImage = (buffer) => {
+  if (!buffer || buffer.length < 12) {
+    return { valid: false, error: "Empty or too small file" };
+  }
+
+  // 1. Check magic bytes / signatures
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF) {
+    // Check end of image marker (FF D9) in the last 128 bytes
+    const lastBytes = buffer.subarray(Math.max(0, buffer.length - 128));
+    let hasEoi = false;
+    for (let i = 0; i < lastBytes.length - 1; i++) {
+      if (lastBytes[i] === 0xFF && lastBytes[i + 1] === 0xD9) {
+        hasEoi = true;
+        break;
+      }
+    }
+    if (!hasEoi) {
+      return { valid: false, error: "Corrupted JPEG (missing end marker)" };
+    }
+    return { valid: true, mimeType: "image/jpeg", ext: ".jpg" };
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47 &&
+    buffer[4] === 0x0D && buffer[5] === 0x0A && buffer[6] === 0x1A && buffer[7] === 0x0A
+  ) {
+    // Check PNG end marker IEND (49 45 4E 44 AE 42 60 82) in the last 16 bytes
+    const lastBytes = buffer.subarray(Math.max(0, buffer.length - 16));
+    let hasIend = false;
+    for (let i = 0; i < lastBytes.length - 7; i++) {
+      if (
+        lastBytes[i] === 0x49 && lastBytes[i+1] === 0x45 &&
+        lastBytes[i+2] === 0x4E && lastBytes[i+3] === 0x44 &&
+        lastBytes[i+4] === 0xAE && lastBytes[i+5] === 0x42 &&
+        lastBytes[i+6] === 0x60 && lastBytes[i+7] === 0x82
+      ) {
+        hasIend = true;
+        break;
+      }
+    }
+    if (!hasIend) {
+      return { valid: false, error: "Corrupted PNG (missing IEND chunk)" };
+    }
+    return { valid: true, mimeType: "image/png", ext: ".png" };
+  }
+
+  // WebP: RIFF (52 49 46 46) at 0-3, WEBP (57 45 42 50) at 8-11
+  if (
+    buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+    buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
+  ) {
+    // Check WebP size matches
+    const size = buffer.readUInt32LE(4);
+    if (Math.abs((size + 8) - buffer.length) > 1024) {
+      return { valid: false, error: "Corrupted WebP (size mismatch)" };
+    }
+    return { valid: true, mimeType: "image/webp", ext: ".webp" };
+  }
+
+  return { valid: false, error: "Unsupported image format or invalid signature" };
+};
+
+const logAdminAction = async ({
+  adminUserId,
+  action,
+  resourceType,
+  resourceId,
+  description,
+  metadata
+}) => {
+  try {
+    const { error } = await supabase
+      .from("activity_logs")
+      .insert({
+        admin_user_id: adminUserId,
+        action,
+        resource_type: resourceType,
+        resource_id: resourceId,
+        description,
+        metadata: metadata || {}
+      });
+
+    if (error) {
+      console.error("Audit log insertion failed:", error.message);
+    }
+  } catch (err) {
+    console.error("Failed to write audit log:", err.message);
+  }
+};
+
 /* =====================================================
    ================= HEALTH CHECK ======================
 ===================================================== */
@@ -176,21 +428,250 @@ app.get("/", (req, res) => {
 });
 
 /* =====================================================
+   ================= RECAPTCHA VERIFY ==================
+===================================================== */
+
+app.post("/api/verify-captcha", async (req, res) => {
+  try {
+    const { token } = req.body;
+
+    if (!token) {
+      return res.status(400).json({ success: false, error: "Missing captcha token." });
+    }
+
+    const secretKey = process.env.RECAPTCHA_SECRET_KEY;
+    if (!secretKey) {
+      console.error("RECAPTCHA_SECRET_KEY is not set in environment.");
+      return res.status(500).json({ success: false, error: "Server captcha configuration error." });
+    }
+
+    // Google reCAPTCHA v2 verification
+    const params = new URLSearchParams();
+    params.append("secret", secretKey);
+    params.append("response", token);
+    if (req.ip) params.append("remoteip", req.ip);
+
+    const googleRes = await fetch(
+      `https://www.google.com/recaptcha/api/siteverify`,
+      {
+        method: "POST",
+        body: params,
+      }
+    );
+
+    const data = await googleRes.json();
+
+    if (data.success) {
+      return res.status(200).json({ success: true });
+    } else {
+      console.warn("reCAPTCHA verification failed:", data["error-codes"]);
+      return res.status(400).json({
+        success: false,
+        error: "Captcha verification failed. Please try again.",
+        codes: data["error-codes"],
+      });
+    }
+  } catch (err) {
+    console.error("verify-captcha error:", err.message);
+    return res.status(500).json({ success: false, error: "Internal server error during captcha verification." });
+  }
+});
+
+/* =====================================================
    ===================== GAMES =========================
 ===================================================== */
 
 app.get("/api/games", async (req, res) => {
   try {
-    const { data, error } = await supabase
-     .from("games")
-.select(`*, categories(name)`)
-.order("display_order", { ascending: true });
+    const { page, limit, search, category, platform, product_type, maxPrice, minSteamPrice, sortBy, include_banners, include_locked } = req.query;
 
+    // Fetch Banner categories to exclude them if include_banners !== "true"
+    let bannerIds = [];
+    const { data: bannerCats } = await supabase
+      .from("categories")
+      .select("id")
+      .in("name", ["Banners", "Promo Banners"]);
+    if (bannerCats && bannerCats.length > 0) {
+      bannerIds = bannerCats.map(c => c.id);
+    }
+
+    // Fetch unlocked platform IDs if include_locked is not requested
+    let unlockedPlatformIds = [];
+    if (include_locked !== "true") {
+      const { data: unlockedPlats } = await supabase
+        .from("platforms")
+        .select("id")
+        .eq("is_active", true)
+        .eq("is_locked", false);
+      if (unlockedPlats && unlockedPlats.length > 0) {
+        unlockedPlatformIds = unlockedPlats.map(p => p.id);
+      }
+    }
+
+    // Check if we want paginated results
+    if (page === undefined && limit === undefined) {
+      // Non-paginated path (Home Page & Header compatibility)
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      
+      const cacheKey = include_locked === "true" 
+        ? (include_banners === "true" ? "gamesAdminWithBanners" : "gamesAdmin")
+        : (include_banners === "true" ? "gamesWithBanners" : "games");
+      const cacheTimeKey = `${cacheKey}Time`;
+
+      if (cache[cacheKey] && (Date.now() - (cache[cacheTimeKey] || 0) < CACHE_DURATION)) {
+        return res.status(200).json(cache[cacheKey]);
+      }
+
+      let dbQuery = supabase.from("games").select(`*, categories(name), platforms(*)`);
+      if (include_banners !== "true" && bannerIds.length > 0) {
+        dbQuery = dbQuery.not("category_id", "in", `(${bannerIds.join(",")})`);
+      }
+
+      if (include_locked !== "true") {
+        if (unlockedPlatformIds.length > 0) {
+          dbQuery = dbQuery.in("platform_id", unlockedPlatformIds);
+        } else {
+          // All platforms are locked: return empty list safely
+          return res.status(200).json([]);
+        }
+      }
+
+      const { data, error } = await dbQuery.order("display_order", { ascending: true });
+      if (error) throw error;
+
+      cache[cacheKey] = data;
+      cache[cacheTimeKey] = Date.now();
+      return res.status(200).json(data);
+    }
+
+    // Paginated path (Game Catalog)
+    let query = supabase.from("games").select(`*, categories(name), platforms(*)`, { count: "exact" });
+    if (include_banners !== "true" && bannerIds.length > 0) {
+      query = query.not("category_id", "in", `(${bannerIds.join(",")})`);
+    }
+
+    if (include_locked !== "true") {
+      if (unlockedPlatformIds.length > 0) {
+        query = query.in("platform_id", unlockedPlatformIds);
+      } else {
+        return res.status(200).json({
+          games: [],
+          total: 0,
+          page: 0,
+          limit: parseInt(limit, 10) || 12
+        });
+      }
+    }
+
+    // Apply category filter (supports both UUID and name)
+    if (category) {
+      if (isValidUUID(category)) {
+        query = query.eq("category_id", category);
+      } else {
+        const { data: catData } = await supabase
+          .from("categories")
+          .select("id")
+          .ilike("name", category)
+          .maybeSingle();
+        if (catData) {
+          query = query.eq("category_id", catData.id);
+        } else {
+          query = query.eq("category_id", "00000000-0000-0000-0000-000000000000");
+        }
+      }
+    }
+
+    // Apply platform filter (database-driven lookup)
+    if (platform) {
+      if (isValidUUID(platform)) {
+        query = query.eq("platform_id", platform);
+      } else {
+        const { data: platData } = await supabase
+          .from("platforms")
+          .select("id")
+          .or(`name.ilike.%${platform}%,slug.ilike.%${platform}%`)
+          .maybeSingle();
+
+        if (platData) {
+          query = query.eq("platform_id", platData.id);
+        } else {
+          query = query.ilike("platform", platform);
+        }
+      }
+    }
+
+    // Apply maxPrice filter
+    if (maxPrice) {
+      const priceNum = parseFloat(maxPrice);
+      if (!isNaN(priceNum)) {
+        query = query.lte("price", priceNum);
+      }
+    }
+
+    // Apply minSteamPrice filter
+    if (minSteamPrice) {
+      const steamNum = parseFloat(minSteamPrice);
+      if (!isNaN(steamNum)) {
+        query = query.gte("steam_price", steamNum);
+      }
+    }
+
+    // Apply product_type filter
+    if (product_type) {
+      const pt = String(product_type).toLowerCase();
+      if (pt === "game") {
+        query = query.is("is_bundle", false)
+          .not("title", "ilike", "%account%")
+          .not("title", "ilike", "%dlc%");
+      } else if (pt === "account") {
+        query = query.ilike("title", "%account%");
+      } else if (pt === "dlc") {
+        query = query.or("title.ilike.%dlc%,title.ilike.%expansion%");
+      }
+    }
+
+    // Apply search query
+    if (search) {
+      const q = String(search).trim();
+      if (q.length > 0) {
+        query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
+      }
+    }
+
+    // Apply sorting
+    if (sortBy === "price_asc") {
+      query = query.order("price", { ascending: true });
+    } else if (sortBy === "price_desc") {
+      query = query.order("price", { ascending: false });
+    } else if (sortBy === "newest") {
+      query = query.order("created_at", { ascending: false });
+    } else if (sortBy === "discount") {
+      query = query.order("price", { ascending: true });
+    } else {
+      query = query.order("display_order", { ascending: true });
+    }
+
+    // Apply range pagination
+    const pageVal = parseInt(page, 10) || 0;
+    const limitVal = parseInt(limit, 10) || 12;
+    const from = pageVal * limitVal;
+    const to = from + limitVal - 1;
+
+    query = query.range(from, to);
+
+    const { data, count, error } = await query;
     if (error) throw error;
 
-    res.status(200).json(data);
+    res.setHeader("Cache-Control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60");
+    return res.status(200).json({
+      games: data || [],
+      total: count || 0,
+      page: pageVal,
+      limit: limitVal
+    });
+
   } catch (err) {
-    console.error("Fetch games error:", err.message);
+    console.error("Fetch games paginated error:", err);
     res.status(500).json({ error: "Failed to fetch games" });
   }
 });
@@ -202,12 +683,21 @@ app.get("/api/games/:id", async (req, res) => {
     }
     const { data, error } = await supabase
       .from("games")
-      .select(`*, categories(name)`)
+      .select(`*, categories(name), platforms(*)`)
       .eq("id", req.params.id)
       .single();
 
-    if (error) {
+    if (error || !data) {
       return res.status(404).json({ error: "Game not found" });
+    }
+
+    // If game's platform is locked, mark is_platform_locked
+    if (data.platforms && data.platforms.is_locked) {
+      return res.status(200).json({
+        ...data,
+        is_platform_locked: true,
+        locked_platform_name: data.platforms.name || data.platform
+      });
     }
 
     res.status(200).json(data);
@@ -223,12 +713,18 @@ app.get("/api/games/:id", async (req, res) => {
 
 app.get("/api/categories", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    if (cache.categories && (Date.now() - cache.categoriesTime < CACHE_DURATION)) {
+      return res.status(200).json(cache.categories);
+    }
     const { data, error } = await supabase
       .from("categories")
       .select("*");
 
     if (error) throw error;
 
+    cache.categories = data;
+    cache.categoriesTime = Date.now();
     res.status(200).json(data);
   } catch (err) {
     console.error("Category fetch error:", err.message);
@@ -244,19 +740,23 @@ app.get("/api/wishlist", verifyUser, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from("wishlist")
-      .select(`id, game_id, games(*)`)
-      .eq("user_id", req.user.id);
+      .select(`id, game_id, user_id, created_at, games(*, categories(id, name), platforms(*))`)
+      .eq("user_id", req.user.id)
+      .order("created_at", { ascending: false });
 
     if (error) throw error;
 
-    res.status(200).json(data);
+    // Filter out rows where game might have been deleted or is null
+    const validData = (data || []).filter((item) => item && item.games);
+
+    res.status(200).json(validData);
   } catch (err) {
     console.error("Wishlist fetch error:", err.message);
     res.status(500).json({ error: "Failed to fetch wishlist" });
   }
 });
 
-app.post("/api/wishlist/:gameId", verifyUser, async (req, res) => {
+app.post("/api/wishlist/:gameId", wishlistLimiter, verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
     if (!isValidUUID(gameId)) {
@@ -287,7 +787,7 @@ if (existing) {
   }
 });
 
-app.delete("/api/wishlist/:gameId", verifyUser, async (req, res) => {
+app.delete("/api/wishlist/:gameId", wishlistLimiter, verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
     if (!isValidUUID(gameId)) {
@@ -312,6 +812,69 @@ app.delete("/api/wishlist/:gameId", verifyUser, async (req, res) => {
 /* =====================================================
    ===================== REVIEWS =======================
 ===================================================== */
+
+/* ================= BATCH REVIEWS ENDPOINT ================= */
+app.get("/api/reviews/batch", async (req, res) => {
+  try {
+    const { gameIds } = req.query;
+    if (!gameIds || typeof gameIds !== "string") {
+      return res.status(200).json([]);
+    }
+    const ids = gameIds.split(",");
+    const validIds = ids.filter(isValidUUID);
+    if (validIds.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    const { data: reviews, error: reviewErr } = await supabase
+      .from("reviews")
+      .select("*")
+      .in("game_id", validIds)
+      .order("created_at", { ascending: false });
+
+    if (reviewErr) throw reviewErr;
+
+    if (!reviews || reviews.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    const userIds = [...new Set(reviews.map(r => r.user_id).filter(Boolean))];
+    let profilesMap = {};
+    
+    if (userIds.length > 0) {
+      const { data: profiles, error: profileErr } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", userIds);
+        
+      if (!profileErr && profiles) {
+        profiles.forEach(p => {
+          profilesMap[p.id] = p.full_name;
+        });
+      }
+    }
+
+    const reviewsWithProfiles = reviews.map(r => ({
+      ...r,
+      is_verified: true, // simplified fallback for batch
+      profiles: {
+        full_name: profilesMap[r.user_id] || "Verified Customer"
+      }
+    }));
+
+    // Filter reviews using strict visibility rules:
+    // - "approved" / null / undefined -> public
+    const visibleReviews = reviewsWithProfiles.filter(r => {
+      return r.status === "approved" || r.status === null || r.status === undefined;
+    });
+
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    res.status(200).json(visibleReviews);
+  } catch (err) {
+    console.error("Batch review fetch error:", err.message);
+    res.status(500).json({ error: "Failed to fetch batch reviews" });
+  }
+});
 
 app.get("/api/reviews/:gameId", async (req, res) => {
   try {
@@ -381,10 +944,30 @@ app.get("/api/reviews/:gameId", async (req, res) => {
       }
     }));
 
-    // Filter to only display approved/non-rejected reviews (safely fallback if status col doesn't exist)
-    const approvedReviews = reviewsWithProfiles.filter(r => r.status === "approved" || r.status === null || r.status === undefined);
+    // Optionally check if a user is logged in (to let them see their own pending/rejected reviews)
+    let loggedInUserId = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.split(" ")[1];
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        loggedInUserId = decoded.id;
+      } catch (err) {
+        // Ignore invalid token, fallback to guest
+      }
+    }
 
-    res.status(200).json(approvedReviews);
+    // Filter reviews using strict visibility rules:
+    // - "approved" / null / undefined -> public (visible to everyone)
+    // - "pending" or "rejected" -> visible only to the author who submitted it
+    const visibleReviews = reviewsWithProfiles.filter(r => {
+      if (r.status === "approved" || r.status === null || r.status === undefined) {
+        return true;
+      }
+      return loggedInUserId && String(r.user_id) === String(loggedInUserId);
+    });
+
+    res.status(200).json(visibleReviews);
   } catch (err) {
     console.error("Review fetch error:", err.message);
     res.status(500).json({ error: "Failed to fetch reviews" });
@@ -401,7 +984,7 @@ app.get("/api/reviews/eligible/:gameId", verifyUser, async (req, res) => {
     // Check if user already reviewed
     const { data: existingReview, error: revErr } = await supabase
       .from("reviews")
-      .select("id, rating, comment")
+      .select("id, rating, comment, status")
       .eq("user_id", req.user.id)
       .eq("game_id", gameId)
       .maybeSingle();
@@ -420,11 +1003,13 @@ app.get("/api/reviews/eligible/:gameId", verifyUser, async (req, res) => {
     if (purchErr) throw purchErr;
 
     const hasPurchased = purchaseCheck && purchaseCheck.length > 0;
+    const hasActiveReview = existingReview && (existingReview.status === "pending" || existingReview.status === "approved");
 
     res.status(200).json({
-      eligible: hasPurchased && !existingReview,
+      eligible: hasPurchased && (!existingReview || existingReview.status === "rejected"),
       hasPurchased,
-      alreadyReviewed: !!existingReview,
+      alreadyReviewed: !!hasActiveReview,
+      reviewStatus: existingReview ? existingReview.status : null,
       existingReview
     });
   } catch (err) {
@@ -456,7 +1041,7 @@ app.post("/api/reviews", reviewLimiter, verifyUser, async (req, res) => {
     // Verify duplicate review check (1 review per product)
     const { data: existingReview, error: dupError } = await supabase
       .from("reviews")
-      .select("id")
+      .select("id, status")
       .eq("user_id", req.user.id)
       .eq("game_id", game_id)
       .maybeSingle();
@@ -466,7 +1051,7 @@ app.post("/api/reviews", reviewLimiter, verifyUser, async (req, res) => {
       return res.status(500).json({ error: "Failed to verify review status" });
     }
 
-    if (existingReview) {
+    if (existingReview && (existingReview.status === "pending" || existingReview.status === "approved")) {
       return res.status(400).json({ error: "You have already reviewed this game" });
     }
 
@@ -488,14 +1073,26 @@ app.post("/api/reviews", reviewLimiter, verifyUser, async (req, res) => {
       return res.status(403).json({ error: "You must purchase this game before submitting a review" });
     }
 
-    // Insert the review with status default 'approved'
+    // If there is an existing rejected review, delete it first to free the unique constraint
+    if (existingReview && existingReview.status === "rejected") {
+      const { error: delErr } = await supabase
+        .from("reviews")
+        .delete()
+        .eq("id", existingReview.id);
+      if (delErr) {
+        console.error("Failed to delete rejected review:", delErr.message);
+        return res.status(500).json({ error: "Failed to process review update" });
+      }
+    }
+
+    // Insert the review with status default 'pending'
     const { error } = await supabase.from("reviews").insert([
       {
         user_id: req.user.id,
         game_id,
         rating: ratingNum,
         comment: trimmedComment,
-        status: "approved"
+        status: "pending"
       },
     ]);
 
@@ -574,7 +1171,7 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
     // Query actual prices from database — never trust client prices
     const { data: gamesFromDb, error: gamesError } = await supabase
       .from("games")
-      .select("id, title, price, in_stock")
+      .select("id, title, price, in_stock, platforms(id, name, is_locked)")
       .in("id", gameIds);
 
     if (gamesError) {
@@ -598,6 +1195,13 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       // Game must exist
       if (!game) {
         return res.status(400).json({ error: `Game not found: ${item.game_id}` });
+      }
+
+      // Check if platform is locked
+      if (game.platforms && game.platforms.is_locked) {
+        return res.status(400).json({
+          error: `The product "${game.title}" is currently unavailable because the ${game.platforms.name} platform is temporarily locked. Please remove it from your cart to proceed.`
+        });
       }
 
       // Game must be in stock
@@ -646,81 +1250,46 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       insertPayload.idempotency_key = idempotency_key;
     }
 
-    let createdOrder = null;
-    let insertRes = await supabase
-      .from("orders")
-      .insert([insertPayload])
-      .select()
-      .single();
+    const { data: orderData, error: orderError } = await supabase.rpc("create_order_atomic", {
+      p_user_id: req.user.id,
+      p_billing_name: billing_name,
+      p_billing_email: billing_email,
+      p_billing_phone: billing_phone || null,
+      p_billing_address: billing_address || null,
+      p_billing_city: billing_city || null,
+      p_billing_zip: billing_zip || null,
+      p_idempotency_key: idempotency_key || null,
+      p_items: validatedItems,
+    });
 
-    // Graceful fallback if optional columns (billing_phone / idempotency_key) are not yet migrated in Supabase
-    if (insertRes.error && insertRes.error.message && insertRes.error.message.includes("column")) {
-      console.warn("Retrying order creation with core schema fields:", insertRes.error.message);
-      const fallbackPayload = {
-        user_id: req.user.id,
-        billing_name: billing_name.trim(),
-        billing_email: billing_email.trim().toLowerCase(),
-        billing_address: billing_address ? billing_address.trim() : (billing_phone ? `Phone: ${billing_phone.trim()}` : null),
-        billing_city: billing_city ? billing_city.trim() : null,
-        billing_zip: billing_zip ? billing_zip.trim() : null,
-        total_price: serverTotal,
-        status: "pending_payment",
-      };
-      insertRes = await supabase
-        .from("orders")
-        .insert([fallbackPayload])
-        .select()
-        .single();
+    if (orderError) {
+      if (orderError.code === "23505" || orderError.message.includes("idempotency_key")) {
+        const { data: existingOrder, error: fetchErr } = await supabase
+          .from("orders")
+          .select(`
+            *,
+            order_items (
+              *,
+              games (
+                id,
+                title,
+                price,
+                image_url
+              )
+            )
+          `)
+          .eq("idempotency_key", idempotency_key)
+          .maybeSingle();
+
+        if (!fetchErr && existingOrder) {
+          return res.status(200).json(parseOrderFailsafe(existingOrder));
+        }
+      }
+      console.error("Order creation RPC error:", orderError.message);
+      return res.status(400).json({ error: orderError.message || "Failed to create order" });
     }
 
-    if (insertRes.error) {
-      console.error("Order creation DB error:", insertRes.error.message);
-      return res.status(500).json({ error: `Database error: ${insertRes.error.message}` });
-    }
-
-    createdOrder = insertRes.data;
-
-    // --- Insert order_items with SERVER-VERIFIED prices ---
-    const itemsToInsert = validatedItems.map(item => ({
-      order_id: createdOrder.id,
-      game_id: item.game_id,
-      quantity: item.quantity,
-      price: item.price, // ← DB price, never client price
-    }));
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .insert(itemsToInsert);
-
-    if (itemsError) {
-      console.error("Failed to insert order items, rolling back created order:", itemsError.message);
-      await supabase.from("orders").delete().eq("id", createdOrder.id);
-      return res.status(500).json({ error: `Failed to save order items: ${itemsError.message}` });
-    }
-
-    // Fetch full order with items and games joined for frontend & WhatsApp payload
-    const { data: fullOrder, error: fetchOrderError } = await supabase
-      .from("orders")
-      .select(`
-        *,
-        order_items (
-          *,
-          games (
-            id,
-            title,
-            price,
-            image_url
-          )
-        )
-      `)
-      .eq("id", createdOrder.id)
-      .maybeSingle();
-
-    if (fetchOrderError) {
-      console.warn("Could not fetch full joined order, returning created order:", fetchOrderError.message);
-    }
-
-    res.status(201).json(fullOrder || createdOrder);
+    res.status(201).json(parseOrderFailsafe(orderData));
   } catch (err) {
     console.error("Order create error:", err.message);
     res.status(500).json({ error: err.message || "Failed to create order" });
@@ -733,53 +1302,86 @@ app.put("/api/orders/:id", orderLimiter, verifyUser, async (req, res) => {
     const orderId = req.params.id;
 
     if (!isValidUUID(orderId)) {
-      return res.status(400).json({ error: "Invalid order ID" });
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_ORDER_ID",
+        message: "Invalid order ID"
+      });
     }
 
     const { transaction_id } = req.body;
 
-    if (
-      !transaction_id ||
-      typeof transaction_id !== "string" ||
-      transaction_id.trim().length < 8 ||
-      transaction_id.trim().length > 100
-    ) {
-      return res.status(400).json({ error: "Invalid transaction ID" });
+    // Check UTR validation
+    if (!transaction_id || typeof transaction_id !== "string" || !validateUTR(transaction_id)) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_TRANSACTION_ID",
+        message: "Please enter a valid payment reference."
+      });
     }
 
-    // Verify the order belongs to this user and is in pending state
+    const normalizedUtr = transaction_id.trim();
+
+    // Verify the order belongs to this user
     const { data: existingOrder, error: fetchError } = await supabase
       .from("orders")
-      .select("id, user_id, status")
+      .select("id, user_id, status, payment_status")
       .eq("id", orderId)
       .maybeSingle();
 
     if (fetchError || !existingOrder) {
-      return res.status(404).json({ error: "Order not found" });
+      return res.status(404).json({
+        success: false,
+        code: "ORDER_NOT_FOUND",
+        message: "Order not found."
+      });
     }
 
     // P12: Ownership check — cannot submit payment for another user's order
     if (existingOrder.user_id !== req.user.id) {
-      return res.status(403).json({ error: "Access denied" });
+      return res.status(403).json({
+        success: false,
+        code: "ORDER_ACCESS_DENIED",
+        message: "You are not authorized to update this order."
+      });
     }
 
-    // Part 3: Only allow payment submission on pending orders
-    // Also block if already submitted/verified (customer can't re-submit)
-    const payableStatuses = ["pending", "pending_payment"];
-    if (!payableStatuses.includes(existingOrder.status)) {
-      const alreadyMsg = existingOrder.status === "submitted"
-        ? "Payment already submitted — awaiting admin verification"
-        : existingOrder.status === "paid" || existingOrder.status === "completed"
-        ? "This order has already been paid"
-        : "Order is not in a payable state";
-      return res.status(400).json({ error: alreadyMsg });
+    // Enforce payment state machine eligibility
+    const isEligible = 
+      (existingOrder.payment_status === "pending" || existingOrder.payment_status === "rejected") &&
+      (existingOrder.status === "created" || existingOrder.status === "pending_payment");
+
+    if (!isEligible) {
+      return res.status(400).json({
+        success: false,
+        code: "ORDER_NOT_ELIGIBLE",
+        message: "This order is not currently accepting payment details."
+      });
+    }
+
+    // Case-insensitive duplicate UTR check
+    const { data: duplicateOrder, error: dupError } = await supabase
+      .from("orders")
+      .select("id")
+      .neq("id", orderId)
+      .ilike("transaction_id", normalizedUtr)
+      .maybeSingle();
+
+    if (dupError) throw dupError;
+
+    if (duplicateOrder) {
+      return res.status(400).json({
+        success: false,
+        code: "DUPLICATE_TRANSACTION_ID",
+        message: "This payment reference has already been submitted."
+      });
     }
 
     const { data, error } = await supabase
       .from("orders")
       .update({
-        transaction_id: transaction_id.trim(),
-        status: "submitted",
+        transaction_id: normalizedUtr,
+        payment_status: "verification_pending",
       })
       .eq("id", orderId)
       .eq("user_id", req.user.id) // Double-check ownership at DB level
@@ -797,12 +1399,25 @@ app.put("/api/orders/:id", orderLimiter, verifyUser, async (req, res) => {
       `)
       .single();
 
-    if (error) throw error;
+    if (error) {
+      if (error.code === "23505" || error.message.includes("transaction_id")) {
+        return res.status(400).json({
+          success: false,
+          code: "DUPLICATE_TRANSACTION_ID",
+          message: "This payment reference has already been submitted."
+        });
+      }
+      throw error;
+    }
 
-    res.status(200).json(data);
+    res.status(200).json(parseOrderFailsafe(data));
   } catch (err) {
     console.error("Order update error:", err.message);
-    res.status(500).json({ error: "Failed to update order" });
+    res.status(500).json({
+      success: false,
+      code: "SERVER_ERROR",
+      message: "Unable to submit your payment reference right now. Please try again."
+    });
   }
 });
 
@@ -830,7 +1445,7 @@ app.get("/api/orders/user", verifyUser, async (req, res) => {
     if (error) throw error;
 
     const scrubbedData = (data || []).map(o => {
-      const copy = { ...o };
+      const copy = parseOrderFailsafe(o);
       delete copy.admin_notes;
       if (copy.status !== "delivered" && copy.status !== "completed") {
         delete copy.delivery_details;
@@ -889,12 +1504,13 @@ app.get("/api/orders/:id", verifyUser, async (req, res) => {
       return res.status(404).json({ error: "Order not found" });
     }
 
-    delete data.admin_notes;
-    if (data.status !== "delivered" && data.status !== "completed") {
-      delete data.delivery_details;
+    const parsedData = parseOrderFailsafe(data);
+    delete parsedData.admin_notes;
+    if (parsedData.status !== "delivered" && parsedData.status !== "completed") {
+      delete parsedData.delivery_details;
     }
 
-    res.status(200).json(data);
+    res.status(200).json(parsedData);
   } catch (err) {
     console.error("Fetch order details error:", err.message);
     res.status(500).json({ error: "Failed to fetch order details" });
@@ -943,13 +1559,16 @@ app.get("/api/admin/orders", verifyUser, verifyAdmin, async (req, res) => {
       }
     }
 
-    const ordersWithProfiles = orders.map(o => ({
-      ...o,
-      profiles: profilesMap[o.user_id] || {
-        full_name: "Verified Customer",
-        email: o.billing_email || ""
-      }
-    }));
+    const ordersWithProfiles = orders.map(o => {
+      const parsed = parseOrderFailsafe(o);
+      return {
+        ...parsed,
+        profiles: profilesMap[parsed.user_id] || {
+          full_name: "Verified Customer",
+          email: parsed.billing_email || ""
+        }
+      };
+    });
 
     res.status(200).json(ordersWithProfiles);
   } catch (err) {
@@ -987,34 +1606,85 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
 
     const updates = {};
 
+    // Define terminal/final statuses
+    const terminalStatuses = ["cancelled", "completed", "delivered"];
+
     // 1. Payment status & mapped status
     if (payment_status !== undefined && payment_status !== null) {
-      updates.payment_status = String(payment_status).trim().toLowerCase();
-      if (payment_status === "paid") {
-        if (status === undefined) updates.status = "processing";
+      let newPaymentStatus = String(payment_status).trim().toLowerCase();
+      // Backwards compatibility mapping
+      if (newPaymentStatus === "paid") newPaymentStatus = "verified";
+      if (newPaymentStatus === "failed") newPaymentStatus = "rejected";
+
+      if (terminalStatuses.includes(existing.status)) {
+        return res.status(400).json({ error: `Cannot update payment status of a ${existing.status} order` });
+      }
+      updates.payment_status = newPaymentStatus;
+      if (newPaymentStatus === "verified") {
+        updates.status = "processing";
         updates.verified_at = new Date().toISOString();
-      } else if (payment_status === "failed") {
-        if (status === undefined) updates.status = "pending_payment";
-      } else if (payment_status === "pending") {
-        if (status === undefined) updates.status = "submitted";
+      } else if (newPaymentStatus === "rejected") {
+        updates.status = "created";
       }
     }
 
     // 2. Explicit order status
     if (status !== undefined && status !== null) {
-      const validStatus = String(status).trim().toLowerCase();
-      updates.status = validStatus;
-      if (validStatus === "completed" || validStatus === "delivered") {
-        updates.completed_at = new Date().toISOString();
-        updates.delivered_at = new Date().toISOString();
-      } else if (validStatus === "cancelled") {
-        updates.cancelled_at = new Date().toISOString();
+      let validStatus = String(status).trim().toLowerCase();
+      // Backwards compatibility mapping
+      if (validStatus === "pending_payment") validStatus = "created";
+      if (validStatus === "submitted") validStatus = "created";
+      if (validStatus === "delivered") validStatus = "delivery";
+
+      if (existing.status !== validStatus) {
+        if (terminalStatuses.includes(existing.status)) {
+          return res.status(400).json({ error: `Cannot transition order status from terminal state: ${existing.status}` });
+        }
+        updates.status = validStatus;
+        if (validStatus === "completed") {
+          updates.completed_at = new Date().toISOString();
+          updates.delivered_at = new Date().toISOString();
+        } else if (validStatus === "cancelled") {
+          updates.cancelled_at = new Date().toISOString();
+        }
       }
     }
 
     // 3. Transaction ID
-    if (transaction_id !== undefined) {
-      updates.transaction_id = transaction_id ? String(transaction_id).trim() : null;
+    if (transaction_id !== undefined && transaction_id !== null) {
+      const normalizedUtr = String(transaction_id).trim();
+      if (normalizedUtr !== "") {
+        // Validate UTR format
+        if (!validateUTR(normalizedUtr)) {
+          return res.status(400).json({
+            success: false,
+            code: "INVALID_TRANSACTION_ID",
+            message: "Please enter a valid payment reference."
+          });
+        }
+        // Check for duplicates
+        const { data: duplicateOrder, error: dupError } = await supabase
+          .from("orders")
+          .select("id")
+          .neq("id", orderId)
+          .ilike("transaction_id", normalizedUtr)
+          .maybeSingle();
+
+        if (dupError) throw dupError;
+
+        if (duplicateOrder) {
+          return res.status(400).json({
+            success: false,
+            code: "DUPLICATE_TRANSACTION_ID",
+            message: "This payment reference has already been submitted."
+          });
+        }
+        updates.transaction_id = normalizedUtr;
+      } else {
+        updates.transaction_id = null;
+      }
+    } else if (transaction_id === null) {
+      updates.transaction_id = null;
     }
 
     // 4. Delivery Method
@@ -1062,6 +1732,22 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
       if (updates.status !== undefined) safeUpdates.status = updates.status;
       if (updates.transaction_id !== undefined) safeUpdates.transaction_id = updates.transaction_id;
 
+      // Pack delivery/notes fields inside billing_address
+      const parsedAddressObj = parseOrderAddressJSON(existing.billing_address);
+      const newAddress = updates.billing_address !== undefined ? updates.billing_address : parsedAddressObj.address;
+      const newDetails = updates.delivery_details !== undefined ? updates.delivery_details : parsedAddressObj.delivery_details;
+      const newMethod = updates.delivery_method !== undefined ? updates.delivery_method : parsedAddressObj.delivery_method;
+      const newNotes = updates.admin_notes !== undefined ? updates.admin_notes : parsedAddressObj.admin_notes;
+      const newPaymentStatus = updates.payment_status !== undefined ? updates.payment_status : parsedAddressObj.payment_status;
+
+      safeUpdates.billing_address = JSON.stringify({
+        address: newAddress,
+        delivery_details: newDetails,
+        delivery_method: newMethod,
+        admin_notes: newNotes,
+        payment_status: newPaymentStatus
+      });
+
       updateRes = await supabase
         .from("orders")
         .update(safeUpdates)
@@ -1082,18 +1768,81 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
     }
 
     if (updateRes.error) {
+      if (updateRes.error.code === "23505" || (updateRes.error.message && updateRes.error.message.includes("transaction_id"))) {
+        return res.status(400).json({
+          success: false,
+          code: "DUPLICATE_TRANSACTION_ID",
+          message: "This payment reference has already been submitted."
+        });
+      }
       console.error("Admin order update DB error:", updateRes.error.message);
       return res.status(500).json({ error: `Database error: ${updateRes.error.message}` });
     }
 
+    // Log administrative action (Audit Logging)
+    try {
+      const logMetadata = { changes: {} };
+      let actionType = null;
+      let logDesc = "";
+
+      // Check payment status changes
+      if (updates.payment_status !== undefined && existing.payment_status !== updates.payment_status) {
+        logMetadata.changes.payment_status = { previous: existing.payment_status, new: updates.payment_status };
+        if (updates.payment_status === "verified") {
+          actionType = "PAYMENT_VERIFIED";
+          logDesc = `Payment verified for Order #${orderId.slice(0, 8)}`;
+        } else if (updates.payment_status === "rejected") {
+          actionType = "PAYMENT_REJECTED";
+          logDesc = `Payment rejected for Order #${orderId.slice(0, 8)}`;
+        } else {
+          actionType = "PAYMENT_STATUS_CHANGED";
+          logDesc = `Payment status changed to ${updates.payment_status} for Order #${orderId.slice(0, 8)}`;
+        }
+      }
+
+      // Check order status changes
+      if (updates.status !== undefined && existing.status !== updates.status) {
+        logMetadata.changes.status = { previous: existing.status, new: updates.status };
+        if (updates.status === "cancelled") {
+          actionType = "ORDER_CANCELLED";
+          logDesc = `Order #${orderId.slice(0, 8)} cancelled`;
+        } else {
+          actionType = "ORDER_STATUS_CHANGED";
+          logDesc = `Order #${orderId.slice(0, 8)} status changed to ${updates.status}`;
+        }
+      }
+
+      // Check delivery details updates (avoid saving secrets/passwords!)
+      if (updates.delivery_details !== undefined && existing.delivery_details !== updates.delivery_details) {
+        actionType = "DELIVERY_DETAILS_UPDATED";
+        logDesc = `Delivery details updated for Order #${orderId.slice(0, 8)}`;
+        logMetadata.changes.delivery_details = { updated: true };
+      }
+
+      // Check admin notes updates
+      if (updates.admin_notes !== undefined && existing.admin_notes !== updates.admin_notes) {
+        actionType = "ORDER_NOTES_CHANGED";
+        logDesc = `Admin notes updated for Order #${orderId.slice(0, 8)}`;
+        logMetadata.changes.admin_notes = { previous: existing.admin_notes, new: updates.admin_notes };
+      }
+
+      if (actionType) {
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: actionType,
+          resourceType: "ORDERS",
+          resourceId: orderId,
+          description: logDesc,
+          metadata: logMetadata
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log order edit audit:", logErr.message);
+    }
+
     // Return the updated order with applied memory fields merged in case columns were pending migration
-    res.status(200).json({
-      ...updateRes.data,
-      payment_status: updates.payment_status !== undefined ? updates.payment_status : (updateRes.data.payment_status || "pending"),
-      delivery_method: updates.delivery_method !== undefined ? updates.delivery_method : (updateRes.data.delivery_method || "WhatsApp"),
-      delivery_details: updates.delivery_details !== undefined ? updates.delivery_details : (updateRes.data.delivery_details || null),
-      admin_notes: updates.admin_notes !== undefined ? updates.admin_notes : (updateRes.data.admin_notes || null),
-    });
+    const parsedResult = parseOrderFailsafe(updateRes.error ? null : updateRes.data);
+    res.status(200).json(parsedResult);
   } catch (err) {
     console.error("Admin order update error:", err.message);
     res.status(500).json({ error: "Failed to update order details" });
@@ -1124,6 +1873,22 @@ app.post("/api/admin/categories", verifyUser, verifyAdmin, async (req, res) => {
       throw error;
     }
 
+    // Log administrative action
+    try {
+      await logAdminAction({
+        adminUserId: req.user.id,
+        action: "CATEGORY_CREATED",
+        resourceType: "CATEGORIES",
+        resourceId: data.id,
+        description: `Category created: ${name.trim()}`,
+        metadata: { name: name.trim() }
+      });
+    } catch (logErr) {
+      console.error("Failed to log category creation audit:", logErr.message);
+    }
+
+    clearCache("categories");
+    clearCache("games");
     res.status(201).json(data);
   } catch (err) {
     console.error("Admin create category error:", err.message);
@@ -1140,6 +1905,13 @@ app.put("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) =
       return res.status(400).json({ error: "Invalid category name" });
     }
 
+    // Fetch existing category before update
+    const { data: existingCat } = await supabase
+      .from("categories")
+      .select("name")
+      .eq("id", catId)
+      .maybeSingle();
+
     const { data, error } = await supabase
       .from("categories")
       .update({ name: name.trim() })
@@ -1154,6 +1926,27 @@ app.put("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) =
       throw error;
     }
 
+    // Log administrative action
+    try {
+      if (existingCat) {
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: "CATEGORY_RENAMED",
+          resourceType: "CATEGORIES",
+          resourceId: catId,
+          description: `Category renamed from '${existingCat.name}' to '${name.trim()}'`,
+          metadata: {
+            previous_name: existingCat.name,
+            new_name: name.trim()
+          }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log category rename audit:", logErr.message);
+    }
+
+    clearCache("categories");
+    clearCache("games");
     res.status(200).json(data);
   } catch (err) {
     console.error("Admin update category error:", err.message);
@@ -1179,6 +1972,13 @@ app.delete("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res
       });
     }
 
+    // Fetch category name before delete to capture name
+    const { data: existingCat } = await supabase
+      .from("categories")
+      .select("name")
+      .eq("id", catId)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("categories")
       .delete()
@@ -1186,6 +1986,24 @@ app.delete("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res
 
     if (error) throw error;
 
+    // Log administrative action
+    try {
+      if (existingCat) {
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: "CATEGORY_DELETED",
+          resourceType: "CATEGORIES",
+          resourceId: catId,
+          description: `Category deleted: ${existingCat.name}`,
+          metadata: { name: existingCat.name }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log category deletion audit:", logErr.message);
+    }
+
+    clearCache("categories");
+    clearCache("games");
     res.status(200).json({ success: true });
   } catch (err) {
     console.error("Admin delete category error:", err.message);
@@ -1201,8 +2019,7 @@ app.get("/api/admin/users", verifyUser, verifyAdmin, async (req, res) => {
   try {
     const { data: profiles, error: profErr } = await supabase
       .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false });
+      .select("*");
 
     if (profErr) throw profErr;
 
@@ -1299,12 +2116,14 @@ app.get("/api/admin/reviews", verifyUser, verifyAdmin, async (req, res) => {
       }
     }
 
-    // Check purchase history for all reviews to calculate verified status
-    const verifiedUsersByGame = new Set();
+    // Check purchase history for all reviews to calculate verified status and load order info
+    const verifiedUsersByGame = new Map();
     const { data: orders, error: orderErr } = await supabase
       .from("orders")
       .select(`
+        id,
         user_id,
+        status,
         order_items (
           game_id
         )
@@ -1316,20 +2135,30 @@ app.get("/api/admin/reviews", verifyUser, verifyAdmin, async (req, res) => {
       orders.forEach(o => {
         if (o.order_items) {
           o.order_items.forEach(item => {
-            verifiedUsersByGame.add(`${o.user_id}-${item.game_id}`);
+            verifiedUsersByGame.set(`${o.user_id}-${item.game_id}`, {
+              order_id: o.id,
+              status: o.status
+            });
           });
         }
       });
     }
 
-    const reviewsWithProfiles = reviews.map(r => ({
-      ...r,
-      is_verified: verifiedUsersByGame.has(`${r.user_id}-${r.game_id}`),
-      profiles: profilesMap[r.user_id] || {
-        full_name: "Verified Customer",
-        email: ""
-      }
-    }));
+    const reviewsWithProfiles = reviews.map(r => {
+      const orderInfo = verifiedUsersByGame.get(`${r.user_id}-${r.game_id}`);
+      return {
+        ...r,
+        is_verified: !!orderInfo,
+        purchase_info: orderInfo ? {
+          order_id: orderInfo.order_id,
+          status: orderInfo.status
+        } : null,
+        profiles: profilesMap[r.user_id] || {
+          full_name: "Verified Customer",
+          email: ""
+        }
+      };
+    });
 
     res.status(200).json(reviewsWithProfiles);
   } catch (err) {
@@ -1348,6 +2177,13 @@ app.put("/api/admin/reviews/:id/status", verifyUser, verifyAdmin, async (req, re
     if (!status || !["approved", "pending", "rejected"].includes(status)) {
       return res.status(400).json({ error: "Invalid status" });
     }
+    // Fetch existing review before update
+    const { data: existingReview } = await supabase
+      .from("reviews")
+      .select("rating, review_text, game_id, user_id, status")
+      .eq("id", id)
+      .maybeSingle();
+
     const { data, error } = await supabase
       .from("reviews")
       .update({ status })
@@ -1356,6 +2192,29 @@ app.put("/api/admin/reviews/:id/status", verifyUser, verifyAdmin, async (req, re
       .single();
 
     if (error) throw error;
+
+    // Log administrative action
+    try {
+      if (existingReview) {
+        const actionType = status === "approved" ? "REVIEW_APPROVED" : (status === "rejected" ? "REVIEW_REJECTED" : "REVIEW_STATUS_CHANGED");
+        const desc = `Review for game ID ${existingReview.game_id} was ${status}`;
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: actionType,
+          resourceType: "REVIEWS",
+          resourceId: id,
+          description: desc,
+          metadata: {
+            previous_status: existingReview.status,
+            new_status: status,
+            rating: existingReview.rating
+          }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log review update audit:", logErr.message);
+    }
+
     res.status(200).json(data);
   } catch (err) {
     console.error("Admin review status update error:", err.message);
@@ -1369,12 +2228,36 @@ app.delete("/api/admin/reviews/:id", verifyUser, verifyAdmin, async (req, res) =
     if (!isValidUUID(id)) {
       return res.status(400).json({ error: "Invalid review ID" });
     }
+    // Fetch existing review details before deleting
+    const { data: existingReview } = await supabase
+      .from("reviews")
+      .select("rating, game_id")
+      .eq("id", id)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("reviews")
       .delete()
       .eq("id", id);
 
     if (error) throw error;
+
+    // Log administrative action
+    try {
+      if (existingReview) {
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: "REVIEW_DELETED",
+          resourceType: "REVIEWS",
+          resourceId: id,
+          description: `Review for game ID ${existingReview.game_id} deleted`,
+          metadata: { rating: existingReview.rating }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log review deletion audit:", logErr.message);
+    }
+
     res.status(200).json({ success: true });
   } catch (err) {
     console.error("Admin review delete error:", err.message);
@@ -1419,27 +2302,32 @@ app.get("/api/admin/stats", verifyUser, verifyAdmin, async (req, res) => {
 app.post("/api/contact", contactLimiter, async (req, res) => {
   try {
     const { name, email, message } = req.body;
-if (!name || name.trim().length < 2) {
-  return res.status(400).json({ error: "Invalid name" });
-}
+    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    
+    if (!email || !EMAIL_REGEX.test(email.trim())) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+    if (!message || message.trim().length < 5) {
+      return res.status(400).json({ error: "Please enter a message with at least 5 characters." });
+    }
 
-if (!email || !email.includes("@")) {
-  return res.status(400).json({ error: "Invalid email" });
-}
-
-if (!message || message.length < 5 || message.length > 500) {
-  return res.status(400).json({ error: "Invalid message" });
-}
     const { error } = await supabase
       .from("contact_message")
-      .insert([{ name, email, message }]);
+      .insert([{
+        name: (name || "Guest").trim(),
+        email: email.trim().toLowerCase(),
+        message: message.trim()
+      }]);
 
-    if (error) throw error;
+    if (error) {
+      console.error("Contact DB insert error:", error.message);
+      return res.status(500).json({ error: "Failed to send message. Please try again." });
+    }
 
-    res.status(201).json({ success: true });
+    return res.status(200).json({ success: true, message: "Your message has been sent successfully!" });
   } catch (err) {
-    console.error("Contact error:", err.message);
-    res.status(500).json({ error: "Failed to send message" });
+    console.error("Contact form error:", err.message);
+    return res.status(500).json({ error: "Failed to send message. Please try again." });
   }
 });
 
@@ -1450,46 +2338,87 @@ if (!message || message.length < 5 || message.length > 500) {
 const PORT = process.env.PORT || 5000;
 
 app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
+  console.log("DEBUG POST /api/games body:", JSON.stringify(req.body, null, 2));
   try {
   const {
-  title,
-  description,
-  steam_price,
-  price,
-  category_id,
-  image_url,
-  is_new,
-  is_bundle,
-  in_stock,
-  display_order,
-  platform
-} = req.body;
+    title,
+    description,
+    steam_price,
+    price,
+    category_id,
+    image_url,
+    is_new,
+    is_bundle,
+    in_stock,
+    display_order,
+    platform,
+    platform_id
+  } = req.body;
 
-if (!title || title.trim().length < 2) {
-  return res.status(400).json({ error: "Invalid title" });
-}
+    if (!title || title.trim().length < 2) {
+      return res.status(400).json({ error: "Invalid title" });
+    }
 
-if (!price || price <= 0) {
-  return res.status(400).json({ error: "Invalid price" });
-}
+    if (!category_id) {
+      return res.status(400).json({ error: "Category required" });
+    }
 
-if (!steam_price || steam_price <= 0) {
-  return res.status(400).json({ error: "Invalid steam price" });
-}
+    // Check if category is a banner/promo banner category
+    const { data: catRecord } = await supabase
+      .from("categories")
+      .select("name")
+      .eq("id", category_id)
+      .maybeSingle();
 
-if (!category_id) {
-  return res.status(400).json({ error: "Category required" });
-}
+    const isBannerCategory = catRecord && (
+      catRecord.name.toLowerCase() === "banners" || 
+      catRecord.name.toLowerCase() === "promo banners"
+    );
 
-    const validPlatform = platform ? String(platform).trim() : "Steam";
+    if (!isBannerCategory) {
+      if (!price || parseFloat(price) <= 0) {
+        return res.status(400).json({ error: "Invalid price" });
+      }
+      if (!steam_price || parseFloat(steam_price) <= 0) {
+        return res.status(400).json({ error: "Invalid steam price" });
+      }
+    }
+
+    // Validate platform_id or default to Steam
+    let selectedPlatformId = platform_id;
+    let selectedPlatformName = platform ? String(platform).trim() : "Steam";
+
+    if (selectedPlatformId && isValidUUID(selectedPlatformId)) {
+      const { data: plat } = await supabase
+        .from("platforms")
+        .select("id, name")
+        .eq("id", selectedPlatformId)
+        .maybeSingle();
+      if (!plat) {
+        return res.status(400).json({ error: "Invalid platform ID" });
+      }
+      selectedPlatformName = plat.name;
+    } else {
+      const { data: steamPlat } = await supabase
+        .from("platforms")
+        .select("id, name")
+        .eq("slug", "steam")
+        .maybeSingle();
+      if (steamPlat) {
+        selectedPlatformId = steamPlat.id;
+        selectedPlatformName = steamPlat.name;
+      }
+    }
+
     const insertPayload = {
       title: title.trim(),
       description: description ? description.trim() : null,
-      steam_price: parseFloat(steam_price),
-      price: parseFloat(price),
-      category_id: parseInt(category_id),
+      steam_price: isBannerCategory ? null : (steam_price ? parseFloat(steam_price) : null),
+      price: isBannerCategory ? 0 : parseFloat(price),
+      category_id: category_id,
       image_url: image_url ? image_url.trim() : null,
-      platform: validPlatform,
+      platform: selectedPlatformName,
+      platform_id: selectedPlatformId,
       is_new: !!is_new,
       is_bundle: !!is_bundle,
       in_stock: in_stock !== undefined ? !!in_stock : true,
@@ -1499,7 +2428,7 @@ if (!category_id) {
     let insertRes = await supabase
       .from("games")
       .insert([insertPayload])
-      .select(`*, categories(name)`)
+      .select(`*, categories(name), platforms(*)`)
       .single();
 
     // Fallback if platform column is pending in Supabase schema
@@ -1510,15 +2439,26 @@ if (!category_id) {
       insertRes = await supabase
         .from("games")
         .insert([fallbackPayload])
-        .select(`*, categories(name)`)
+        .select(`*, categories(name), platforms(*)`)
         .single();
     }
 
     if (insertRes.error) throw insertRes.error;
 
+    // Log administrative action
+    await logAdminAction({
+      adminUserId: req.user.id,
+      action: isBannerCategory ? "BANNER_CREATED" : "GAME_CREATED",
+      resourceType: isBannerCategory ? "BANNERS" : "GAMES",
+      resourceId: insertRes.data.id,
+      description: `${isBannerCategory ? "Banner" : "Game"} created: ${title.trim()}`,
+      metadata: { title: title.trim() }
+    });
+
+    clearCache("games");
     res.status(201).json({
       ...insertRes.data,
-      platform: insertRes.data.platform || validPlatform
+      platform: insertRes.data.platform || selectedPlatformName
     });
 
   } catch (err) {
@@ -1528,11 +2468,19 @@ if (!category_id) {
 });
 
 app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
+  console.log("DEBUG PUT /api/games body:", JSON.stringify(req.body, null, 2));
   try {
     const { id } = req.params;
     if (!isValidUUID(id)) {
       return res.status(400).json({ error: "Invalid Game ID" });
     }
+
+    // Fetch existing game before update to capture changes
+    const { data: existingGame } = await supabase
+      .from("games")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
 
     const {
       title,
@@ -1545,34 +2493,74 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       is_bundle,
       in_stock,
       display_order,
-      platform
+      platform,
+      platform_id
     } = req.body;
 
     if (!title || title.trim().length < 2) {
       return res.status(400).json({ error: "Invalid title" });
     }
 
-    if (!price || price <= 0) {
-      return res.status(400).json({ error: "Invalid price" });
-    }
-
-    if (!steam_price || steam_price <= 0) {
-      return res.status(400).json({ error: "Invalid steam price" });
-    }
-
     if (!category_id) {
       return res.status(400).json({ error: "Category required" });
     }
 
-    const validPlatform = platform ? String(platform).trim() : "Steam";
+    // Check if category is a banner/promo banner category
+    const { data: catRecord } = await supabase
+      .from("categories")
+      .select("name")
+      .eq("id", category_id)
+      .maybeSingle();
+
+    const isBannerCategory = catRecord && (
+      catRecord.name.toLowerCase() === "banners" || 
+      catRecord.name.toLowerCase() === "promo banners"
+    );
+
+    if (!isBannerCategory) {
+      if (!price || parseFloat(price) <= 0) {
+        return res.status(400).json({ error: "Invalid price" });
+      }
+      if (!steam_price || parseFloat(steam_price) <= 0) {
+        return res.status(400).json({ error: "Invalid steam price" });
+      }
+    }
+
+    // Validate platform_id or default to Steam
+    let selectedPlatformId = platform_id;
+    let selectedPlatformName = platform ? String(platform).trim() : "Steam";
+
+    if (selectedPlatformId && isValidUUID(selectedPlatformId)) {
+      const { data: plat } = await supabase
+        .from("platforms")
+        .select("id, name")
+        .eq("id", selectedPlatformId)
+        .maybeSingle();
+      if (!plat) {
+        return res.status(400).json({ error: "Invalid platform ID" });
+      }
+      selectedPlatformName = plat.name;
+    } else {
+      const { data: steamPlat } = await supabase
+        .from("platforms")
+        .select("id, name")
+        .eq("slug", "steam")
+        .maybeSingle();
+      if (steamPlat) {
+        selectedPlatformId = steamPlat.id;
+        selectedPlatformName = steamPlat.name;
+      }
+    }
+
     const updatePayload = {
       title: title.trim(),
       description: description ? description.trim() : null,
-      steam_price: parseFloat(steam_price),
-      price: parseFloat(price),
-      category_id: parseInt(category_id),
+      steam_price: isBannerCategory ? null : (steam_price ? parseFloat(steam_price) : null),
+      price: isBannerCategory ? 0 : parseFloat(price),
+      category_id: category_id,
       image_url: image_url ? image_url.trim() : null,
-      platform: validPlatform,
+      platform: selectedPlatformName,
+      platform_id: selectedPlatformId,
       is_new: !!is_new,
       is_bundle: !!is_bundle,
       in_stock: in_stock !== undefined ? !!in_stock : true,
@@ -1583,7 +2571,7 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       .from("games")
       .update(updatePayload)
       .eq("id", req.params.id)
-      .select(`*, categories(name)`)
+      .select(`*, categories(name), platforms(*)`)
       .single();
 
     // Fallback if platform column is pending in Supabase schema
@@ -1595,12 +2583,47 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
         .from("games")
         .update(fallbackPayload)
         .eq("id", req.params.id)
-        .select(`*, categories(name)`)
+        .select(`*, categories(name), platforms(*)`)
         .single();
     }
 
     if (updateRes.error) throw updateRes.error;
 
+    // Log administrative action with safe changes metadata
+    try {
+      if (existingGame) {
+        const changes = {};
+        let actionType = isBannerCategory ? "BANNER_UPDATED" : "GAME_UPDATED";
+        let desc = `${isBannerCategory ? "Banner" : "Game"} updated: ${title.trim()}`;
+
+        if (parseFloat(existingGame.price) !== parseFloat(updatePayload.price)) {
+          changes.price = { previous: parseFloat(existingGame.price), new: parseFloat(updatePayload.price) };
+          actionType = "GAME_PRICE_UPDATED";
+          desc = `Game price updated for ${title.trim()}: previous: ₹${existingGame.price}, new: ₹${updatePayload.price}`;
+        }
+        if (!!existingGame.in_stock !== !!updatePayload.in_stock) {
+          changes.in_stock = { previous: !!existingGame.in_stock, new: !!updatePayload.in_stock };
+          actionType = "GAME_STOCK_UPDATED";
+          desc = `Game stock changed for ${title.trim()} to ${updatePayload.in_stock ? "In Stock" : "Out of Stock"}`;
+        }
+
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: actionType,
+          resourceType: isBannerCategory ? "BANNERS" : "GAMES",
+          resourceId: id,
+          description: desc,
+          metadata: {
+            title: title.trim(),
+            changes: Object.keys(changes).length > 0 ? changes : undefined
+          }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log game update audit:", logErr.message);
+    }
+
+    clearCache("games");
     res.json({
       ...updateRes.data,
       platform: updateRes.data.platform || validPlatform
@@ -1619,6 +2642,14 @@ app.delete("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
         error: "Invalid Game ID"
       });
     }
+
+    // Fetch existing game details before deleting to capture title
+    const { data: existingGame } = await supabase
+      .from("games")
+      .select("title, category_id")
+      .eq("id", req.params.id)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("games")
       .delete()
@@ -1626,11 +2657,141 @@ app.delete("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
 
     if (error) throw error;
 
+    // Log administrative action
+    try {
+      if (existingGame) {
+        const { data: catRecord } = await supabase
+          .from("categories")
+          .select("name")
+          .eq("id", existingGame.category_id)
+          .maybeSingle();
+
+        const isBannerCategory = catRecord && (
+          catRecord.name.toLowerCase() === "banners" || 
+          catRecord.name.toLowerCase() === "promo banners"
+        );
+
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: isBannerCategory ? "BANNER_DELETED" : "GAME_DELETED",
+          resourceType: isBannerCategory ? "BANNERS" : "GAMES",
+          resourceId: req.params.id,
+          description: `${isBannerCategory ? "Banner" : "Game"} deleted: ${existingGame.title}`,
+          metadata: { title: existingGame.title }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log game deletion audit:", logErr.message);
+    }
+
+    clearCache("games");
     res.json({ success: true });
 
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+/* =====================================================
+   ================= PLATFORMS ENDPOINTS ===============
+   ===================================================== */
+app.get("/api/platforms", async (req, res) => {
+  try {
+    const { include_locked } = req.query;
+    let query = supabase
+      .from("platforms")
+      .select("*")
+      .eq("is_active", true)
+      .order("display_order", { ascending: true });
+
+    if (include_locked !== "true") {
+      query = query.eq("is_locked", false);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    res.status(200).json(data || []);
+  } catch (err) {
+    console.error("Fetch platforms error:", err.message);
+    res.status(500).json({ error: "Failed to fetch platforms list" });
+  }
+});
+
+app.get("/api/admin/platforms", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { data: platforms, error: platErr } = await supabase
+      .from("platforms")
+      .select("*")
+      .order("display_order", { ascending: true });
+
+    if (platErr) throw platErr;
+
+    const { data: games, error: gamesErr } = await supabase
+      .from("games")
+      .select("platform_id");
+
+    if (gamesErr) throw gamesErr;
+
+    const counts = {};
+    (games || []).forEach(g => {
+      if (g.platform_id) {
+        counts[g.platform_id] = (counts[g.platform_id] || 0) + 1;
+      }
+    });
+
+    const enriched = (platforms || []).map(p => ({
+      ...p,
+      product_count: counts[p.id] || 0
+    }));
+
+    res.status(200).json(enriched);
+  } catch (err) {
+    console.error("Fetch admin platforms error:", err.message);
+    res.status(500).json({ error: "Failed to fetch admin platform configurations" });
+  }
+});
+
+app.patch("/api/admin/platforms/:id/lock", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { is_locked } = req.body;
+
+    if (typeof is_locked !== "boolean") {
+      return res.status(400).json({ error: "is_locked (boolean) is required" });
+    }
+
+    const { data: updated, error } = await supabase
+      .from("platforms")
+      .update({
+        is_locked: is_locked,
+        status: is_locked ? "locked" : "active"
+      })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // Invalidate catalog caches
+    clearCache();
+
+    await logAdminAction({
+      adminUserId: req.user.id,
+      action: is_locked ? "PLATFORM_LOCKED" : "PLATFORM_UNLOCKED",
+      resourceType: "PLATFORMS",
+      resourceId: id,
+      description: `Platform ${updated.name} ${is_locked ? "locked from" : "unlocked on"} storefront.`,
+      req
+    });
+
+    res.status(200).json({
+      message: `Platform ${updated.name} ${is_locked ? "locked" : "unlocked"} successfully`,
+      platform: updated
+    });
+  } catch (err) {
+    console.error("Toggle platform lock error:", err.message);
+    res.status(500).json({ error: "Failed to update platform lock state" });
   }
 });
 
@@ -1783,34 +2944,334 @@ app.post("/api/newsletter", async (req, res) => {
   }
 });
 
-app.post("/api/contact", async (req, res) => {
+
+/* =====================================================
+   ================= GOOGLE reCAPTCHA VERIFICATION =====
+   ===================================================== */
+
+app.post("/api/verify-captcha", async (req, res) => {
   try {
-    const { name, email, message } = req.body;
-    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email || !EMAIL_REGEX.test(email.trim())) {
-      return res.status(400).json({ error: "Please enter a valid email address." });
-    }
-    if (!message || message.trim().length < 5) {
-      return res.status(400).json({ error: "Please enter a message with at least 5 characters." });
+    const { token } = req.body;
+    if (!token) {
+      return res.status(400).json({ error: "Verification token is required." });
     }
 
-    const { error } = await supabase
-      .from("contact_message")
-      .insert([{
-        name: (name || "Guest").trim(),
-        email: email.trim().toLowerCase(),
-        message: message.trim()
-      }]);
+    const secretKey = process.env.RECAPTCHA_SECRET_KEY;
+    if (!secretKey) {
+      console.error("RECAPTCHA_SECRET_KEY is not defined in server environment variables.");
+      return res.status(500).json({ error: "reCAPTCHA server configuration error." });
+    }
+
+    // Call Google reCAPTCHA verification API
+    const verifyUrl = `https://www.google.com/recaptcha/api/siteverify`;
+    const googleResponse = await fetch(verifyUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `secret=${encodeURIComponent(secretKey)}&response=${encodeURIComponent(token)}`
+    });
+
+    const verificationResult = await googleResponse.json();
+
+    if (!verificationResult.success) {
+      console.warn("reCAPTCHA validation failed:", verificationResult["error-codes"]);
+      return res.status(400).json({ error: "CAPTCHA verification failed. Please try again." });
+    }
+
+    return res.status(200).json({ success: true });
+  } catch (err) {
+    console.error("reCAPTCHA verification system error:", err.message);
+    return res.status(500).json({ error: "Internal server error during verification." });
+  }
+});
+
+/* =====================================================
+   ================= STORE CONFIGURATIONS ==============
+   ===================================================== */
+
+app.get("/api/settings", async (req, res) => {
+  const defaults = {
+    store_name: "CG39 Game Store",
+    whatsapp_support: "+91 6379490178",
+    upi_id: "pandiyarajan39@ptyes",
+    upi_qr_url: null
+  };
+
+  try {
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    if (cache.settings && (Date.now() - cache.settingsTime < CACHE_DURATION)) {
+      return res.status(200).json(cache.settings);
+    }
+    const { data, error } = await supabase
+      .from("store_settings")
+      .select("*")
+      .eq("id", 1)
+      .maybeSingle();
 
     if (error) {
-      console.error("Contact DB insert error:", error.message);
-      return res.status(500).json({ error: "Failed to send message. Please try again." });
+      console.warn("Store settings query failed (table may not exist yet):", error.message);
+      return res.status(200).json(defaults);
     }
 
-    return res.status(200).json({ success: true, message: "Your message has been sent successfully!" });
+    const result = data || defaults;
+    cache.settings = result;
+    cache.settingsTime = Date.now();
+    res.status(200).json(result);
   } catch (err) {
-    console.error("Contact form error:", err.message);
-    return res.status(500).json({ error: "Failed to send message. Please try again." });
+    console.warn("Fetch settings error, returning defaults:", err.message);
+    res.status(200).json(defaults);
+  }
+});
+
+app.put("/api/admin/settings", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { store_name, whatsapp_support, upi_id, upi_qr_url } = req.body;
+
+    // Fetch existing settings before update to capture changes
+    const { data: existingSettings } = await supabase
+      .from("store_settings")
+      .select("*")
+      .eq("id", 1)
+      .maybeSingle();
+
+    const { data, error } = await supabase
+      .from("store_settings")
+      .upsert({
+        id: 1,
+        store_name: store_name || "CG39 Game Store",
+        whatsapp_support: whatsapp_support || "+91 6379490178",
+        upi_id: upi_id || "pandiyarajan39@ptyes",
+        upi_qr_url: upi_qr_url || null,
+        updated_at: new Date().toISOString()
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // Log administrative action
+    try {
+      if (existingSettings) {
+        const changes = {};
+        if (existingSettings.store_name !== store_name) {
+          changes.store_name = { previous: existingSettings.store_name, new: store_name };
+        }
+        if (existingSettings.whatsapp_support !== whatsapp_support) {
+          changes.whatsapp_support = { previous: existingSettings.whatsapp_support, new: whatsapp_support };
+        }
+        if (existingSettings.upi_id !== upi_id) {
+          changes.upi_id = { previous: existingSettings.upi_id, new: upi_id };
+        }
+        // Note: upi_qr_url has raw base64, so avoid saving full new/old values to prevent logs bloating
+        if (existingSettings.upi_qr_url !== upi_qr_url) {
+          changes.upi_qr_url = { updated: true };
+        }
+
+        await logAdminAction({
+          adminUserId: req.user.id,
+          action: "SETTINGS_UPDATED",
+          resourceType: "SETTINGS",
+          resourceId: "1",
+          description: "Store settings updated",
+          metadata: { changes }
+        });
+      }
+    } catch (logErr) {
+      console.error("Failed to log settings update audit:", logErr.message);
+    }
+
+    clearCache("settings");
+    res.status(200).json(data);
+  } catch (err) {
+    console.error("Update settings error:", err.message);
+    res.status(500).json({ error: "Failed to update store settings" });
+  }
+});
+
+app.post("/api/admin/upload", uploadLimiter, verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { base64Data, fileName, folder } = req.body;
+    if (!base64Data || !fileName) {
+      return res.status(400).json({ error: "Missing base64Data or fileName" });
+    }
+
+    // Extract base64 content
+    const matches = base64Data.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    if (!matches || matches.length !== 3) {
+      return res.status(400).json({ error: "Invalid base64 string format" });
+    }
+
+    const dataBuffer = Buffer.from(matches[2], "base64");
+    
+    // Check size (5MB max)
+    if (dataBuffer.length > 5 * 1024 * 1024) {
+      return res.status(400).json({ error: "File size exceeds 5MB limit" });
+    }
+
+    // Validate mime-type, magic bytes, and decodability
+    const validation = validateImage(dataBuffer);
+    if (!validation.valid) {
+      return res.status(400).json({ error: validation.error });
+    }
+
+    // Generate safe unique filename using UUID
+    const crypto = require("crypto");
+    const uniqueFileName = `${crypto.randomUUID()}${validation.ext}`;
+
+    // Logical folders grouping
+    let subfolder = "games";
+    if (folder && ["games", "banners", "categories", "other-store-assets"].includes(folder)) {
+      subfolder = folder;
+    }
+    const storagePath = `${subfolder}/${uniqueFileName}`;
+
+    // Upload directly to Supabase Storage
+    const { error: uploadError } = await supabase.storage
+      .from("cg39-assets")
+      .upload(storagePath, dataBuffer, {
+        contentType: validation.mimeType,
+        upsert: true
+      });
+
+    if (uploadError) {
+      console.error("Storage upload failed:", uploadError.message);
+      return res.status(500).json({ error: "Failed to upload image file to cloud storage" });
+    }
+
+    // Get public asset URL
+    const { data: urlData } = supabase.storage
+      .from("cg39-assets")
+      .getPublicUrl(storagePath);
+
+    res.status(200).json({ success: true, url: urlData.publicUrl });
+  } catch (err) {
+    console.error("File upload error:", err.message);
+    res.status(500).json({ error: "Failed to upload image file" });
+  }
+});
+
+/* =====================================================
+   ================= AUDIT LOGS ENDPOINTS ==============
+   ===================================================== */
+
+app.get("/api/admin/activity-logs", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 25;
+    const action = req.query.action;
+    const resourceType = req.query.resource_type;
+    const adminUserId = req.query.admin_user_id;
+    const search = req.query.search;
+    const fromDate = req.query.from;
+    const toDate = req.query.to;
+
+    const offset = (page - 1) * limit;
+
+    let query = supabase
+      .from("activity_logs")
+      .select(`
+        id,
+        admin_user_id,
+        action,
+        resource_type,
+        resource_id,
+        description,
+        metadata,
+        created_at,
+        profiles!admin_user_id(full_name, email)
+      `, { count: "exact" });
+
+    if (action) {
+      query = query.eq("action", action);
+    }
+
+    if (resourceType) {
+      query = query.eq("resource_type", resourceType);
+    }
+
+    if (adminUserId) {
+      query = query.eq("admin_user_id", adminUserId);
+    }
+
+    if (fromDate) {
+      query = query.gte("created_at", fromDate);
+    }
+    if (toDate) {
+      query = query.lte("created_at", toDate);
+    }
+
+    if (search && search.trim() !== "") {
+      const searchPattern = `%${search.trim()}%`;
+      query = query.or(`action.ilike.${searchPattern},resource_type.ilike.${searchPattern},description.ilike.${searchPattern}`);
+    }
+
+    const { data: logs, count, error } = await query
+      .order("created_at", { ascending: false })
+      .range(offset, offset + limit - 1);
+
+    if (error) throw error;
+
+    const totalPages = Math.ceil(count / limit);
+
+    const formattedLogs = logs.map(log => {
+      const profile = log.profiles;
+      const operatorEmail = profile?.email || "Admin";
+      const operatorName = profile?.full_name || operatorEmail.split("@")[0];
+      return {
+        id: log.id,
+        action: log.action,
+        target: log.description || `${log.resource_type} #${log.resource_id}`,
+        user: operatorName,
+        timestamp: log.created_at,
+        type: log.action.includes("REJECTED") || log.action.includes("CANCELLED") || log.action.includes("DELETED")
+          ? "warning"
+          : (log.action.includes("VERIFIED") || log.action.includes("CREATED") || log.action.includes("SUCCESS") || log.action.includes("LOGIN")
+             ? "success"
+             : "info"),
+        metadata: log.metadata || {}
+      };
+    });
+
+    res.status(200).json({
+      logs: formattedLogs,
+      pagination: {
+        total: count,
+        page,
+        limit,
+        totalPages
+      }
+    });
+
+  } catch (err) {
+    console.error("Fetch activity logs error:", err.message);
+    res.status(500).json({ error: "Failed to fetch activity logs" });
+  }
+});
+
+app.post("/api/admin/activity-logs", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { action, description, metadata } = req.body;
+    if (!action) {
+      return res.status(400).json({ error: "Action is required" });
+    }
+
+    const allowedClientActions = ["ADMIN_LOGIN", "ADMIN_LOGOUT"];
+    if (!allowedClientActions.includes(action)) {
+      return res.status(400).json({ error: "Unauthorized client action" });
+    }
+
+    await logAdminAction({
+      adminUserId: req.user.id,
+      action,
+      resourceType: "AUTHENTICATION",
+      resourceId: null,
+      description: description || `Admin ${action === "ADMIN_LOGIN" ? "logged in" : "logged out"}`,
+      metadata: metadata || {}
+    });
+
+    res.status(201).json({ success: true });
+  } catch (err) {
+    console.error("Client log error:", err.message);
+    res.status(500).json({ error: "Failed to record log" });
   }
 });
 
@@ -1831,7 +3292,8 @@ app.use((req, res) => {
 });
 
 
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   console.log(`Server running on port ${PORT}`);
+  await initializeStorageBucket();
 });
 
