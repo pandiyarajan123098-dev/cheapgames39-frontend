@@ -70,7 +70,13 @@ export const GameCard = ({ game, onWishlistRemove }) => {
   const steamPrice = typeof game?.steam_price === "number" ? game.steam_price : 0;
   const salePrice = typeof game?.price === "number" ? game.price : 0;
   const imageUrl = game?.image_url || "/placeholder.jpg";
-  const categoryName = game?.categories?.name || "No Category";
+  const categoryName =
+    game?.categories?.name ||
+    (Array.isArray(game?.categories) && game.categories[0]?.name) ||
+    game?.category?.name ||
+    (typeof game?.category === "string" ? game.category : null) ||
+    (typeof game?.category_name === "string" ? game.category_name : null) ||
+    "No Category";
   const isOutOfStock = game?.in_stock === false;
   const wishlisted = isGameInWishlist(game.id);
 
@@ -105,7 +111,7 @@ export const GameCard = ({ game, onWishlistRemove }) => {
       await onWishlistRemove(game.id);
       return;
     }
-    await toggleWishlist(game.id);
+    await toggleWishlist(game.id, game);
     if (wasWishlisted) {
       notify.removedFromWishlist(game?.title);
     } else {

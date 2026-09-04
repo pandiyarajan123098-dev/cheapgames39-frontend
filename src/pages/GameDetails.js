@@ -431,7 +431,7 @@ const GameDetails = () => {
       return;
     }
     const wasInWishlist = inWishlist;
-    await toggleWishlist(game.id);
+    await toggleWishlist(game.id, game);
     if (wasInWishlist) {
       toast.info(`"${game.title}" removed from wishlist.`);
     } else {

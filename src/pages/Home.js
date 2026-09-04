@@ -731,12 +731,20 @@ const Home = () => {
                     navigate(`/game/${banner.id}`);
                   }
                 }}
-                className="relative overflow-hidden rounded-[16px] sm:rounded-[20px] border border-[#222222] h-[95px] xs:h-[110px] sm:h-[135px] md:h-[155px] cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]"
+                className="group relative overflow-hidden rounded-[16px] sm:rounded-[20px] border border-[#222222] h-[95px] xs:h-[110px] sm:h-[135px] md:h-[155px] cursor-pointer shadow-lg transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]"
               >
                 <img 
                   src={banner.image_url} 
                   alt={banner.title} 
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                />
+                {/* Bottom Red-to-White-to-Red Gradient Accent Bar */}
+                <div 
+                  className="absolute bottom-0 left-0 right-0 h-[3.5px] sm:h-[4.5px] w-full z-10 pointer-events-none"
+                  style={{
+                    background: "linear-gradient(90deg, #E10600 0%, #FF5A5A 22%, #FFFFFF 50%, #FF5A5A 78%, #E10600 100%)",
+                    boxShadow: "0 -1px 8px rgba(225, 6, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.8)"
+                  }}
                 />
               </div>
             ))}
@@ -830,6 +838,15 @@ const Home = () => {
                     </span>
                   )}
                 </div>
+
+                {/* Bottom Red-to-White-to-Red Gradient Accent Bar */}
+                <div 
+                  className="absolute bottom-0 left-0 right-0 h-[3.5px] sm:h-[4.5px] w-full z-10 pointer-events-none"
+                  style={{
+                    background: "linear-gradient(90deg, #E10600 0%, #FF5A5A 22%, #FFFFFF 50%, #FF5A5A 78%, #E10600 100%)",
+                    boxShadow: "0 -1px 8px rgba(225, 6, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.8)"
+                  }}
+                />
               </div>
             );
           })}
