@@ -69,16 +69,8 @@ import {
   Globe,
   ShieldCheck
 } from "@phosphor-icons/react";
-import { FaWhatsapp, FaSteam, FaPlaystation, FaXbox } from "react-icons/fa";
-import { BsNintendoSwitch } from "react-icons/bs";
-import { 
-  SiEpicgames, 
-  SiUbisoft, 
-  SiEa, 
-  SiBattledotnet, 
-  SiRockstargames, 
-  SiGogdotcom 
-} from "react-icons/si";
+import { FaWhatsapp } from "react-icons/fa";
+import { PlatformIcon } from "./PlatformIcon";
 import axios from "axios";
 
 export const Header = () => {
@@ -456,7 +448,7 @@ export const Header = () => {
     );
   };
 
-  const renderDropdownItem = ({ label, path, icon: Icon, onClick }) => {
+  const renderDropdownItem = ({ label, path, icon: Icon, platform, onClick }) => {
     const active = isItemActive(path);
     const itemHeight = "h-11";
     const textSize = "text-sm";
@@ -469,7 +461,15 @@ export const Header = () => {
 
     const content = (
       <div className="flex items-center gap-3">
-        {Icon && <Icon className={`${iconSize} ${iconColor} stroke-[1.8] transition-colors shrink-0`} />}
+        {platform ? (
+          <div className="w-5 h-5 flex items-center justify-center shrink-0">
+            <PlatformIcon platform={platform} size={18} className={`${iconColor} transition-colors shrink-0`} />
+          </div>
+        ) : Icon ? (
+          <div className="w-5 h-5 flex items-center justify-center shrink-0">
+            <Icon className={`${iconSize} ${iconColor} stroke-[1.8] transition-colors shrink-0`} />
+          </div>
+        ) : null}
         <span className={textSize}>{label}</span>
       </div>
     );
@@ -504,15 +504,15 @@ export const Header = () => {
 
   const renderPlatformsSection = () => {
     const platforms = [
-      { label: "Epic Games", icon: SiEpicgames },
-      { label: "PlayStation", icon: FaPlaystation },
-      { label: "Xbox", icon: FaXbox },
-      { label: "Nintendo", icon: BsNintendoSwitch },
-      { label: "EA", icon: SiEa },
-      { label: "Ubisoft", icon: SiUbisoft },
-      { label: "Battle.net", icon: SiBattledotnet },
-      { label: "Rockstar Games", icon: SiRockstargames },
-      { label: "GOG", icon: SiGogdotcom },
+      "Epic Games",
+      "PlayStation",
+      "Xbox",
+      "Nintendo",
+      "EA",
+      "Ubisoft",
+      "Battle.net",
+      "Rockstar Games",
+      "GOG",
     ];
 
     const isAllSteamActive = location.pathname === "/games" && new URLSearchParams(location.search).get("platform") === "Steam";
@@ -530,7 +530,7 @@ export const Header = () => {
           >
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                <FaSteam className="w-[18px] h-[18px] text-[#666666] shrink-0" />
+                <PlatformIcon platform="Steam" size={18} className="text-[#666666]" />
               </div>
               <span className="text-sm truncate">Steam</span>
             </div>
@@ -550,7 +550,7 @@ export const Header = () => {
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <FaSteam className={`w-3.5 h-3.5 shrink-0 ${isAllSteamActive ? "text-[#333333]" : "text-[#777777]"}`} />
+                  <PlatformIcon platform="Steam" size={14} className={`shrink-0 ${isAllSteamActive ? "text-[#333333]" : "text-[#777777]"}`} />
                   <span className="truncate">All Steam Products</span>
                 </div>
                 <ChevronRight className={`w-3.5 h-3.5 text-[#999999] shrink-0 transition-opacity ${isAllSteamActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`} />
@@ -560,9 +560,8 @@ export const Header = () => {
         </div>
 
         {/* 2. OTHER PLATFORMS */}
-        {platforms.map((platform, idx) => {
-          const Icon = platform.icon;
-          const path = `/games?platform=${encodeURIComponent(platform.label)}`;
+        {platforms.map((platformName, idx) => {
+          const path = `/games?platform=${encodeURIComponent(platformName)}`;
           const active = isItemActive(path);
           return (
             <Link
@@ -577,9 +576,9 @@ export const Header = () => {
             >
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                  <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? "text-[#B50000]" : "text-[#666666]"}`} />
+                  <PlatformIcon platform={platformName} size={18} className={active ? "text-[#B50000]" : "text-[#666666]"} />
                 </div>
-                <span className="text-sm truncate">{platform.label}</span>
+                <span className="text-sm truncate">{platformName}</span>
               </div>
               <ChevronRight className="w-3.5 h-3.5 stroke-[1.8] text-[#999999] shrink-0" />
             </Link>
@@ -671,56 +670,25 @@ export const Header = () => {
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-180 ${active ? "text-[#B50000]" : "text-[#999999]"}`} />
                   </button>
                   <div className="absolute left-0 top-full w-56 max-h-[350px] overflow-y-auto bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] py-1.5 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform translate-y-2 group-hover:translate-y-0 scrollbar-thin">
-                    {renderDropdownItem({
-                      label: "Steam",
-                      path: "/games?platform=Steam",
-                      icon: FaSteam
-                    })}
-                    {renderDropdownItem({
-                      label: "Epic Games",
-                      path: "/games?platform=Epic Games",
-                      icon: SiEpicgames
-                    })}
-                    {renderDropdownItem({
-                      label: "PlayStation",
-                      path: "/games?platform=PlayStation",
-                      icon: FaPlaystation
-                    })}
-                    {renderDropdownItem({
-                      label: "Xbox",
-                      path: "/games?platform=Xbox",
-                      icon: FaXbox
-                    })}
-                    {renderDropdownItem({
-                      label: "Nintendo",
-                      path: "/games?platform=Nintendo",
-                      icon: BsNintendoSwitch
-                    })}
-                    {renderDropdownItem({
-                      label: "EA",
-                      path: "/games?platform=EA",
-                      icon: SiEa
-                    })}
-                    {renderDropdownItem({
-                      label: "Ubisoft",
-                      path: "/games?platform=Ubisoft",
-                      icon: SiUbisoft
-                    })}
-                    {renderDropdownItem({
-                      label: "Battle.net",
-                      path: "/games?platform=Battle.net",
-                      icon: SiBattledotnet
-                    })}
-                    {renderDropdownItem({
-                      label: "Rockstar Games",
-                      path: "/games?platform=Rockstar Games",
-                      icon: SiRockstargames
-                    })}
-                    {renderDropdownItem({
-                      label: "GOG",
-                      path: "/games?platform=GOG",
-                      icon: SiGogdotcom
-                    })}
+                    {[
+                      "Steam",
+                      "Epic Games",
+                      "PlayStation",
+                      "Xbox",
+                      "Nintendo",
+                      "EA",
+                      "Ubisoft",
+                      "Battle.net",
+                      "Rockstar Games",
+                      "GOG",
+                    ].map((platformName) =>
+                      renderDropdownItem({
+                        key: platformName,
+                        label: platformName,
+                        path: `/games?platform=${encodeURIComponent(platformName)}`,
+                        platform: platformName,
+                      })
+                    )}
                   </div>
                 </div>
               );

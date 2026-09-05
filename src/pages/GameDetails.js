@@ -30,7 +30,7 @@ import {
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { notify } from "../utils/notify";
-import { PlatformBadge, getPlatformAccountType, getPlatformLogo } from "../components/PlatformBadge";
+import { PlatformBadge, getPlatformAccountType, PlatformIcon } from "../components/PlatformBadge";
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FaWhatsapp } from "react-icons/fa";
@@ -603,7 +603,7 @@ const GameDetails = () => {
                 <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider">Platform format</span>
                 <span className="text-xs font-bold text-white mt-0.5">{game.platforms?.name || game.platform || "Steam"} Digital Coordinates</span>
               </div>
-              <img src={getPlatformLogo(game.platforms?.name || game.platform)} alt={game.platforms?.name || game.platform || "Steam"} className="h-5 opacity-80 object-contain" />
+              <PlatformIcon platform={game.platforms?.name || game.platform} size={20} className="text-zinc-400" />
             </div>
           </div>
 
