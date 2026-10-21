@@ -74,8 +74,9 @@ export const GameCard = ({ game, onWishlistRemove }) => {
     game?.categories?.name ||
     (Array.isArray(game?.categories) && game.categories[0]?.name) ||
     game?.category?.name ||
-    (typeof game?.category === "string" ? game.category : null) ||
-    (typeof game?.category_name === "string" ? game.category_name : null) ||
+    (typeof game?.category === "string" && game.category.trim() ? game.category.trim() : null) ||
+    (typeof game?.category_name === "string" && game.category_name.trim() ? game.category_name.trim() : null) ||
+    (typeof game?.categoryName === "string" && game.categoryName.trim() ? game.categoryName.trim() : null) ||
     "No Category";
   const isOutOfStock = game?.in_stock === false;
   const wishlisted = isGameInWishlist(game.id);

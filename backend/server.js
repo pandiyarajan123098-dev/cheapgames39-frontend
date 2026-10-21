@@ -8,6 +8,9 @@ const app = express();
 const rateLimit = require("express-rate-limit");
 app.disable("x-powered-by");
 
+// 🔥 Configure trust proxy for reverse proxies / load balancers (Cloudflare, Render, Vercel, Railway, etc.)
+app.set("trust proxy", 1);
+
 app.use(
   helmet({
     crossOriginResourcePolicy: false,
@@ -18,88 +21,164 @@ app.use(
 
 const isProd = process.env.NODE_ENV === "production";
 
-const apiLimiter = rateLimit({
+// 1. PUBLIC READ APIS: Games, Categories, Platforms, Settings, Batch Reviews (Generous limit for customers)
+const publicReadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isProd ? 100 : 100000,
+  max: isProd ? 1500 : 100000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many requests. Please slow down and try again.",
+  },
+});
+
+// 2. USER READ APIS: Wishlist GET, Orders GET
+const userReadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 300 : 100000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
     error: "Too many requests. Please try again later.",
   },
 });
 
-const contactLimiter = rateLimit({
+// 3. ANALYTICS / TELEMETRY TRACKING
+const analyticsLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isProd ? 5 : 1000,
+  max: isProd ? 600 : 100000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
-    error: "Too many contact attempts.",
+    error: "Too many analytics events.",
   },
 });
 
-const reviewLimiter = rateLimit({
+// 4. WISHLIST MUTATIONS (Add/Remove)
+const wishlistMutationLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isProd ? 10 : 1000,
+  max: isProd ? 60 : 10000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
-    error: "Too many review attempts.",
+    error: "Too many wishlist updates. Please try again in a moment.",
   },
 });
 
+// 5. ORDERS / CHECKOUT (Sensitive purchase endpoint)
 const orderLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isProd ? 15 : 100000,
+  max: isProd ? 30 : 100000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
     error: "Too many checkout or order attempts. Please try again in a few minutes.",
   },
 });
 
-const wishlistLimiter = rateLimit({
+// 6. CONTACT FORM SUBMISSION
+const contactLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isProd ? 30 : 10000,
+  max: isProd ? 10 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
-    error: "Too many wishlist attempts.",
+    error: "Too many contact attempts. Please try again later.",
   },
 });
 
+// 7. REVIEWS SUBMISSION
+const reviewLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 20 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many review attempts. Please try again later.",
+  },
+});
+
+// 8. ADMIN UPLOADS
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isProd ? 10 : 10000,
+  max: isProd ? 15 : 10000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
     error: "Too many upload attempts. Please try again in a few minutes.",
   },
 });
 
+// 9. CAPTCHA / AUTH VERIFICATION
+const captchaLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 30 : 10000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many verification attempts. Please try again later.",
+  },
+});
+
+// 10. GLOBAL SAFETY FALLBACK (Safety net for unmetered routes)
+const globalFallbackLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 2000 : 100000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many requests. Please try again later.",
+  },
+});
+
 /* ================= IN-MEMORY CACHE ================= */
-const cache = {
-  games: null,
-  gamesTime: 0,
-  gamesWithBanners: null,
-  gamesWithBannersTime: 0,
-  categories: null,
-  categoriesTime: 0,
-  settings: null,
-  settingsTime: 0,
-};
+const cacheStore = new Map();
 const CACHE_DURATION = 60 * 1000; // 1 minute cache duration
 
-const clearCache = (key) => {
-  if (key) {
-    if (key === "games") {
-      cache.games = null;
-      cache.gamesTime = 0;
-      cache.gamesWithBanners = null;
-      cache.gamesWithBannersTime = 0;
-    } else {
-      cache[key] = null;
-      cache[`${key}Time`] = 0;
-    }
-  } else {
-    cache.games = null;
-    cache.gamesTime = 0;
-    cache.gamesWithBanners = null;
-    cache.gamesWithBannersTime = 0;
-    cache.categories = null;
-    cache.categoriesTime = 0;
-    cache.settings = null;
-    cache.settingsTime = 0;
+const getCache = (key) => {
+  const item = cacheStore.get(key);
+  if (!item) return null;
+  if (Date.now() > item.expiry) {
+    cacheStore.delete(key);
+    return null;
   }
+  return item.data;
+};
+
+const setCache = (key, data, durationMs = CACHE_DURATION) => {
+  if (data === null || data === undefined) return;
+  cacheStore.set(key, {
+    data,
+    expiry: Date.now() + durationMs,
+  });
+};
+
+const clearCache = (prefixOrKey) => {
+  if (!prefixOrKey) {
+    cacheStore.clear();
+    return;
+  }
+  for (const key of cacheStore.keys()) {
+    if (key === prefixOrKey || key.startsWith(`${prefixOrKey}:`) || key.startsWith(prefixOrKey)) {
+      cacheStore.delete(key);
+    }
+  }
+};
+
+// Backward-compatibility bridge for existing cache access
+const cache = {
+  get games() { return getCache("games:default"); },
+  set games(val) { setCache("games:default", val); },
+  get gamesWithBanners() { return getCache("games:include_banners=true"); },
+  set gamesWithBanners(val) { setCache("games:include_banners=true", val); },
+  get categories() { return getCache("categories"); },
+  set categories(val) { setCache("categories", val); },
+  get settings() { return getCache("settings"); },
+  set settings(val) { setCache("settings", val); },
+  get platforms() { return getCache("platforms:unlocked"); },
+  set platforms(val) { setCache("platforms:unlocked", val); },
+  get categoriesTime() { return Date.now(); },
+  get settingsTime() { return Date.now(); },
 };
 
 /* =====================================================
@@ -144,7 +223,7 @@ app.use(
 app.use(express.json({ limit: "10mb" }));
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
-app.use(apiLimiter);
+app.use(globalFallbackLimiter);
 
 /* =====================================================
    ================= HEALTH CHECK ======================
@@ -431,7 +510,7 @@ app.get("/", (req, res) => {
    ================= RECAPTCHA VERIFY ==================
 ===================================================== */
 
-app.post("/api/verify-captcha", async (req, res) => {
+app.post("/api/verify-captcha", captchaLimiter, async (req, res) => {
   try {
     const { token } = req.body;
 
@@ -481,9 +560,22 @@ app.post("/api/verify-captcha", async (req, res) => {
    ===================== GAMES =========================
 ===================================================== */
 
-app.get("/api/games", async (req, res) => {
+const getGamesCacheKey = (query) => {
+  const keys = Object.keys(query || {}).sort();
+  const serialized = keys.map(k => `${k}=${String(query[k]).trim().toLowerCase()}`).join("&");
+  return `games:${serialized || "default"}`;
+};
+
+app.get("/api/games", publicReadLimiter, async (req, res) => {
   try {
     const { page, limit, search, category, platform, product_type, maxPrice, minSteamPrice, sortBy, include_banners, include_locked } = req.query;
+
+    const cacheKey = getGamesCacheKey(req.query);
+    const cached = getCache(cacheKey);
+    if (cached) {
+      res.setHeader("Cache-Control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60");
+      return res.status(200).json(cached);
+    }
 
     // Fetch Banner categories to exclude them if include_banners !== "true"
     let bannerIds = [];
@@ -508,44 +600,12 @@ app.get("/api/games", async (req, res) => {
       }
     }
 
-    // Check if we want paginated results
-    if (page === undefined && limit === undefined) {
-      // Non-paginated path (Home Page & Header compatibility)
-      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
-      
-      const cacheKey = include_locked === "true" 
-        ? (include_banners === "true" ? "gamesAdminWithBanners" : "gamesAdmin")
-        : (include_banners === "true" ? "gamesWithBanners" : "games");
-      const cacheTimeKey = `${cacheKey}Time`;
+    const isPaginated = page !== undefined || limit !== undefined;
+    const pageVal = parseInt(page, 10) || 0;
+    const limitVal = parseInt(limit, 10) || 12;
 
-      if (cache[cacheKey] && (Date.now() - (cache[cacheTimeKey] || 0) < CACHE_DURATION)) {
-        return res.status(200).json(cache[cacheKey]);
-      }
+    let query = supabase.from("games").select(`*, categories(name), platforms(*)`, isPaginated ? { count: "exact" } : {});
 
-      let dbQuery = supabase.from("games").select(`*, categories(name), platforms(*)`);
-      if (include_banners !== "true" && bannerIds.length > 0) {
-        dbQuery = dbQuery.not("category_id", "in", `(${bannerIds.join(",")})`);
-      }
-
-      if (include_locked !== "true") {
-        if (unlockedPlatformIds.length > 0) {
-          dbQuery = dbQuery.in("platform_id", unlockedPlatformIds);
-        } else {
-          // All platforms are locked: return empty list safely
-          return res.status(200).json([]);
-        }
-      }
-
-      const { data, error } = await dbQuery.order("display_order", { ascending: true });
-      if (error) throw error;
-
-      cache[cacheKey] = data;
-      cache[cacheTimeKey] = Date.now();
-      return res.status(200).json(data);
-    }
-
-    // Paginated path (Game Catalog)
-    let query = supabase.from("games").select(`*, categories(name), platforms(*)`, { count: "exact" });
     if (include_banners !== "true" && bannerIds.length > 0) {
       query = query.not("category_id", "in", `(${bannerIds.join(",")})`);
     }
@@ -554,12 +614,11 @@ app.get("/api/games", async (req, res) => {
       if (unlockedPlatformIds.length > 0) {
         query = query.in("platform_id", unlockedPlatformIds);
       } else {
-        return res.status(200).json({
-          games: [],
-          total: 0,
-          page: 0,
-          limit: parseInt(limit, 10) || 12
-        });
+        const emptyResult = isPaginated
+          ? { games: [], total: 0, page: 0, limit: limitVal }
+          : [];
+        setCache(cacheKey, emptyResult, CACHE_DURATION);
+        return res.status(200).json(emptyResult);
       }
     }
 
@@ -568,15 +627,19 @@ app.get("/api/games", async (req, res) => {
       if (isValidUUID(category)) {
         query = query.eq("category_id", category);
       } else {
-        const { data: catData } = await supabase
-          .from("categories")
-          .select("id")
-          .ilike("name", category)
-          .maybeSingle();
-        if (catData) {
-          query = query.eq("category_id", catData.id);
-        } else {
-          query = query.eq("category_id", "00000000-0000-0000-0000-000000000000");
+        const catClean = String(category).trim().replace(/[,()"\\]/g, "");
+        if (catClean.length > 0) {
+          const { data: catDataList } = await supabase
+            .from("categories")
+            .select("id")
+            .ilike("name", catClean)
+            .limit(1);
+          const catData = catDataList && catDataList.length > 0 ? catDataList[0] : null;
+          if (catData) {
+            query = query.eq("category_id", catData.id);
+          } else {
+            query = query.eq("category_id", "00000000-0000-0000-0000-000000000000");
+          }
         }
       }
     }
@@ -586,16 +649,29 @@ app.get("/api/games", async (req, res) => {
       if (isValidUUID(platform)) {
         query = query.eq("platform_id", platform);
       } else {
-        const { data: platData } = await supabase
-          .from("platforms")
-          .select("id")
-          .or(`name.ilike.%${platform}%,slug.ilike.%${platform}%`)
-          .maybeSingle();
+        const platClean = String(platform).trim().replace(/[,()"\\]/g, "");
+        if (platClean.length > 0) {
+          const { data: platDataList } = await supabase
+            .from("platforms")
+            .select("id, is_locked, is_active")
+            .or(`slug.ilike.${platClean},name.ilike.${platClean}`)
+            .limit(1);
 
-        if (platData) {
-          query = query.eq("platform_id", platData.id);
-        } else {
-          query = query.ilike("platform", platform);
+          const platData = platDataList && platDataList.length > 0 ? platDataList[0] : null;
+
+          if (platData) {
+            if (include_locked !== "true" && platData.is_locked) {
+              // Requested platform is locked
+              const emptyResult = isPaginated
+                ? { games: [], total: 0, page: pageVal, limit: limitVal }
+                : [];
+              setCache(cacheKey, emptyResult, CACHE_DURATION);
+              return res.status(200).json(emptyResult);
+            }
+            query = query.eq("platform_id", platData.id);
+          } else {
+            query = query.ilike("platform", platClean);
+          }
         }
       }
     }
@@ -630,9 +706,9 @@ app.get("/api/games", async (req, res) => {
       }
     }
 
-    // Apply search query
+    // Apply search query (sanitized against PostgREST operator characters)
     if (search) {
-      const q = String(search).trim();
+      const q = String(search).trim().replace(/[,()"\\]/g, " ").replace(/\s+/g, " ").trim();
       if (q.length > 0) {
         query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
       }
@@ -651,32 +727,40 @@ app.get("/api/games", async (req, res) => {
       query = query.order("display_order", { ascending: true });
     }
 
-    // Apply range pagination
-    const pageVal = parseInt(page, 10) || 0;
-    const limitVal = parseInt(limit, 10) || 12;
-    const from = pageVal * limitVal;
-    const to = from + limitVal - 1;
+    if (isPaginated) {
+      const from = pageVal * limitVal;
+      const to = from + limitVal - 1;
+      query = query.range(from, to);
 
-    query = query.range(from, to);
+      const { data, count, error } = await query;
+      if (error) throw error;
 
-    const { data, count, error } = await query;
-    if (error) throw error;
+      const responsePayload = {
+        games: data || [],
+        total: count !== null && count !== undefined ? count : (data ? data.length : 0),
+        page: pageVal,
+        limit: limitVal,
+      };
 
-    res.setHeader("Cache-Control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60");
-    return res.status(200).json({
-      games: data || [],
-      total: count || 0,
-      page: pageVal,
-      limit: limitVal
-    });
+      setCache(cacheKey, responsePayload, CACHE_DURATION);
+      res.setHeader("Cache-Control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60");
+      return res.status(200).json(responsePayload);
+    } else {
+      const { data, error } = await query;
+      if (error) throw error;
 
+      const responsePayload = data || [];
+      setCache(cacheKey, responsePayload, CACHE_DURATION);
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      return res.status(200).json(responsePayload);
+    }
   } catch (err) {
-    console.error("Fetch games paginated error:", err);
+    console.error("Fetch games error:", err);
     res.status(500).json({ error: "Failed to fetch games" });
   }
 });
 
-app.get("/api/games/:id", async (req, res) => {
+app.get("/api/games/:id", publicReadLimiter, async (req, res) => {
   try {
     if (!isValidUUID(req.params.id)) {
       return res.status(400).json({ error: "Invalid Game ID" });
@@ -711,11 +795,12 @@ app.get("/api/games/:id", async (req, res) => {
    ===================== CATEGORIES ====================
 ===================================================== */
 
-app.get("/api/categories", async (req, res) => {
+app.get("/api/categories", publicReadLimiter, async (req, res) => {
   try {
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
-    if (cache.categories && (Date.now() - cache.categoriesTime < CACHE_DURATION)) {
-      return res.status(200).json(cache.categories);
+    const cached = getCache("categories");
+    if (cached) {
+      return res.status(200).json(cached);
     }
     const { data, error } = await supabase
       .from("categories")
@@ -723,8 +808,7 @@ app.get("/api/categories", async (req, res) => {
 
     if (error) throw error;
 
-    cache.categories = data;
-    cache.categoriesTime = Date.now();
+    setCache("categories", data, CACHE_DURATION);
     res.status(200).json(data);
   } catch (err) {
     console.error("Category fetch error:", err.message);
@@ -736,7 +820,7 @@ app.get("/api/categories", async (req, res) => {
    ===================== WISHLIST ======================
 ===================================================== */
 
-app.get("/api/wishlist", verifyUser, async (req, res) => {
+app.get("/api/wishlist", userReadLimiter, verifyUser, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from("wishlist")
@@ -756,7 +840,7 @@ app.get("/api/wishlist", verifyUser, async (req, res) => {
   }
 });
 
-app.post("/api/wishlist/:gameId", wishlistLimiter, verifyUser, async (req, res) => {
+app.post("/api/wishlist/:gameId", wishlistMutationLimiter, verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
     if (!isValidUUID(gameId)) {
@@ -787,7 +871,7 @@ if (existing) {
   }
 });
 
-app.delete("/api/wishlist/:gameId", wishlistLimiter, verifyUser, async (req, res) => {
+app.delete("/api/wishlist/:gameId", wishlistMutationLimiter, verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
     if (!isValidUUID(gameId)) {
@@ -814,7 +898,7 @@ app.delete("/api/wishlist/:gameId", wishlistLimiter, verifyUser, async (req, res
 ===================================================== */
 
 /* ================= BATCH REVIEWS ENDPOINT ================= */
-app.get("/api/reviews/batch", async (req, res) => {
+app.get("/api/reviews/batch", publicReadLimiter, async (req, res) => {
   try {
     const { gameIds } = req.query;
     if (!gameIds || typeof gameIds !== "string") {
@@ -876,7 +960,7 @@ app.get("/api/reviews/batch", async (req, res) => {
   }
 });
 
-app.get("/api/reviews/:gameId", async (req, res) => {
+app.get("/api/reviews/:gameId", publicReadLimiter, async (req, res) => {
   try {
     if (!isValidUUID(req.params.gameId)) {
       return res.status(400).json({ error: "Invalid Game ID" });
@@ -974,7 +1058,7 @@ app.get("/api/reviews/:gameId", async (req, res) => {
   }
 });
 
-app.get("/api/reviews/eligible/:gameId", verifyUser, async (req, res) => {
+app.get("/api/reviews/eligible/:gameId", userReadLimiter, verifyUser, async (req, res) => {
   try {
     const { gameId } = req.params;
     if (!isValidUUID(gameId)) {
@@ -1422,7 +1506,7 @@ app.put("/api/orders/:id", orderLimiter, verifyUser, async (req, res) => {
 });
 
 /* ================= P3: CUSTOMER HISTORY (must be BEFORE /:id) ================= */
-app.get("/api/orders/user", verifyUser, async (req, res) => {
+app.get("/api/orders/user", userReadLimiter, verifyUser, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from("orders")
@@ -1461,7 +1545,7 @@ app.get("/api/orders/user", verifyUser, async (req, res) => {
 });
 
 /* ================= P2: ORDER DETAILS — AUTH + OWNERSHIP REQUIRED ================= */
-app.get("/api/orders/:id", verifyUser, async (req, res) => {
+app.get("/api/orders/:id", userReadLimiter, verifyUser, async (req, res) => {
   try {
     const orderId = req.params.id;
 
@@ -2696,9 +2780,16 @@ app.delete("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
 /* =====================================================
    ================= PLATFORMS ENDPOINTS ===============
    ===================================================== */
-app.get("/api/platforms", async (req, res) => {
+app.get("/api/platforms", publicReadLimiter, async (req, res) => {
   try {
     const { include_locked } = req.query;
+    const cacheKey = `platforms:${include_locked === "true" ? "all" : "unlocked"}`;
+    const cached = getCache(cacheKey);
+    if (cached) {
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      return res.status(200).json(cached);
+    }
+
     let query = supabase
       .from("platforms")
       .select("*")
@@ -2711,7 +2802,11 @@ app.get("/api/platforms", async (req, res) => {
 
     const { data, error } = await query;
     if (error) throw error;
-    res.status(200).json(data || []);
+
+    const result = data || [];
+    setCache(cacheKey, result, CACHE_DURATION);
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    res.status(200).json(result);
   } catch (err) {
     console.error("Fetch platforms error:", err.message);
     res.status(500).json({ error: "Failed to fetch platforms list" });
@@ -2848,7 +2943,7 @@ app.post("/api/coupons/validate", async (req, res) => {
 /* =====================================================
    ================= LIGHTWEIGHT TRACKING ==============
 ===================================================== */
-app.post("/api/analytics/track", async (req, res) => {
+app.post("/api/analytics/track", analyticsLimiter, async (req, res) => {
   try {
     const { event_name, metadata } = req.body;
     if (!event_name) {
@@ -2944,51 +3039,11 @@ app.post("/api/newsletter", async (req, res) => {
   }
 });
 
-
-/* =====================================================
-   ================= GOOGLE reCAPTCHA VERIFICATION =====
-   ===================================================== */
-
-app.post("/api/verify-captcha", async (req, res) => {
-  try {
-    const { token } = req.body;
-    if (!token) {
-      return res.status(400).json({ error: "Verification token is required." });
-    }
-
-    const secretKey = process.env.RECAPTCHA_SECRET_KEY;
-    if (!secretKey) {
-      console.error("RECAPTCHA_SECRET_KEY is not defined in server environment variables.");
-      return res.status(500).json({ error: "reCAPTCHA server configuration error." });
-    }
-
-    // Call Google reCAPTCHA verification API
-    const verifyUrl = `https://www.google.com/recaptcha/api/siteverify`;
-    const googleResponse = await fetch(verifyUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `secret=${encodeURIComponent(secretKey)}&response=${encodeURIComponent(token)}`
-    });
-
-    const verificationResult = await googleResponse.json();
-
-    if (!verificationResult.success) {
-      console.warn("reCAPTCHA validation failed:", verificationResult["error-codes"]);
-      return res.status(400).json({ error: "CAPTCHA verification failed. Please try again." });
-    }
-
-    return res.status(200).json({ success: true });
-  } catch (err) {
-    console.error("reCAPTCHA verification system error:", err.message);
-    return res.status(500).json({ error: "Internal server error during verification." });
-  }
-});
-
 /* =====================================================
    ================= STORE CONFIGURATIONS ==============
    ===================================================== */
 
-app.get("/api/settings", async (req, res) => {
+app.get("/api/settings", publicReadLimiter, async (req, res) => {
   const defaults = {
     store_name: "CG39 Game Store",
     whatsapp_support: "+91 6379490178",
@@ -2998,8 +3053,9 @@ app.get("/api/settings", async (req, res) => {
 
   try {
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
-    if (cache.settings && (Date.now() - cache.settingsTime < CACHE_DURATION)) {
-      return res.status(200).json(cache.settings);
+    const cached = getCache("settings");
+    if (cached) {
+      return res.status(200).json(cached);
     }
     const { data, error } = await supabase
       .from("store_settings")
@@ -3013,8 +3069,7 @@ app.get("/api/settings", async (req, res) => {
     }
 
     const result = data || defaults;
-    cache.settings = result;
-    cache.settingsTime = Date.now();
+    setCache("settings", result, CACHE_DURATION);
     res.status(200).json(result);
   } catch (err) {
     console.warn("Fetch settings error, returning defaults:", err.message);

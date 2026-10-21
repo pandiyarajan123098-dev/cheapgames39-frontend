@@ -153,7 +153,70 @@ const buildDynamicExpressionWrapper = (child, t) =>
     false,
   );
 
+const FORBIDDEN_SPAN_PARENTS = new Set([
+  // Form elements with restricted children
+  "select",
+  "option",
+  "optgroup",
+  "textarea",
+  "datalist",
+  // Table elements with strict structure
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "colgroup",
+  "col",
+  // List elements (HTML only permits <li>)
+  "ul",
+  "ol",
+  "dl",
+  // Document metadata
+  "head",
+  "html",
+  "style",
+  "script",
+  "title",
+  // SVG elements
+  "svg",
+  "g",
+  "path",
+  "circle",
+  "rect",
+  "line",
+  "polyline",
+  "polygon",
+  "text",
+  "tspan",
+  "defs",
+  "clipPath",
+  "mask",
+  "pattern",
+  "linearGradient",
+  "radialGradient",
+  "stop",
+  "use",
+  "symbol",
+  "marker",
+]);
+
 const wrapDynamicExpressionChildren = (jsxPath, t) => {
+  const openingEl = jsxPath.node.openingElement;
+  const tagName = jsxNameOf(openingEl, t)?.toLowerCase();
+  if (tagName && FORBIDDEN_SPAN_PARENTS.has(tagName)) {
+    return;
+  }
+
+  // Also verify parent element does not forbid span children
+  const parent = jsxPath.parentPath;
+  if (parent && parent.isJSXElement && parent.isJSXElement()) {
+    const parentName = jsxNameOf(parent.node.openingElement, t)?.toLowerCase();
+    if (parentName && FORBIDDEN_SPAN_PARENTS.has(parentName)) {
+      return;
+    }
+  }
+
   const children = jsxPath.node.children || [];
   let didChange = false;
 
@@ -933,7 +996,10 @@ const babelMetadataPlugin = ({ types: t }) => {
           if (!localName) return;
 
           // Search for usages of this component
-          importPath.parentPath.parentPath.traverse({
+          const rootPath = (importPath.findParent && importPath.findParent(p => p.isProgram())) || importPath.parentPath;
+          if (!rootPath || typeof rootPath.traverse !== "function") return;
+
+          rootPath.traverse({
             JSXOpeningElement(jsxPath) {
               if (result) return;
 
@@ -1719,7 +1785,9 @@ const babelMetadataPlugin = ({ types: t }) => {
           if (hasProp(openingElement, "data-ve-dynamic") || hasProp(openingElement, "x-excluded")) {
             return;
           }
-          wrapDynamicExpressionChildren(jsxPath, t);
+          if (!FORBIDDEN_SPAN_PARENTS.has(elementName.toLowerCase())) {
+            wrapDynamicExpressionChildren(jsxPath, t);
+          }
           return;
         }
 

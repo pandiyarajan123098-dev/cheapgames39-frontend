@@ -61,6 +61,27 @@ const Wishlist = () => {
   const [sortBy, setSortBy] = useState("default");
   const [sortOpen, setSortOpen] = useState(false);
   const [suggestedGames, setSuggestedGames] = useState([]);
+  const [categoriesMap, setCategoriesMap] = useState({});
+
+  // Fetch categories map to ensure all wishlist items resolve their category name
+  useEffect(() => {
+    let active = true;
+    axios
+      .get(`${API}/categories`)
+      .then((res) => {
+        if (!active) return;
+        const cats = Array.isArray(res.data) ? res.data : [];
+        const map = {};
+        cats.forEach((c) => {
+          if (c.id && c.name) map[c.id] = c.name;
+        });
+        setCategoriesMap(map);
+      })
+      .catch((e) => console.warn("[Wishlist] Categories fetch error:", e));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Compute price labels and update prices history when contextWishlist updates
   useEffect(() => {
@@ -85,7 +106,11 @@ const Wishlist = () => {
     const updatedWishlist = (contextWishlist || [])
       .filter((item) => item && item.games)
       .map((item) => {
-        const game = item.games;
+        let game = { ...item.games };
+        // Fallback: If category object is missing or has no name, resolve from categoriesMap
+        if ((!game.categories || !game.categories.name) && game.category_id && categoriesMap[game.category_id]) {
+          game.categories = { name: categoriesMap[game.category_id] };
+        }
         let priceLabel = null;
         const previousPrice = savedPrices[game.id];
         if (previousPrice !== undefined) {
@@ -93,7 +118,7 @@ const Wishlist = () => {
           else if (game.price > previousPrice) priceLabel = "Price updated";
         }
         newPrices[game.id] = game.price;
-        return { ...item, priceLabel };
+        return { ...item, games: game, priceLabel };
       });
 
     try {
@@ -102,7 +127,7 @@ const Wishlist = () => {
       console.warn("[Wishlist] localStorage save error:", e);
     }
     setWishlist(updatedWishlist);
-  }, [contextWishlist, user]);
+  }, [contextWishlist, user, categoriesMap]);
 
   useEffect(() => {
     let active = true;
@@ -123,13 +148,14 @@ const Wishlist = () => {
       }
     };
 
-    if (wishlist.length === 0 && !authLoading && user) {
+    if (wishlist.length === 0 && !authLoading && user && suggestedGames.length === 0) {
       fetchSuggestions();
     }
     return () => {
       active = false;
     };
-  }, [wishlist, authLoading, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wishlist.length, authLoading, user, suggestedGames.length]);
 
   /* ── Guest redirect ── */
   useEffect(() => {

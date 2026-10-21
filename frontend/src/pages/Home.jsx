@@ -65,16 +65,8 @@ import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
-import { FaWhatsapp, FaSteam, FaXbox, FaPlaystation, FaApple, FaBitcoin, FaSpotify, FaYoutube } from "react-icons/fa";
-import { BsNintendoSwitch } from "react-icons/bs";
-import { 
-  SiEpicgames, 
-  SiUbisoft, 
-  SiEa, 
-  SiBattledotnet, 
-  SiRockstargames, 
-  SiGogdotcom 
-} from "react-icons/si";
+import { FaWhatsapp, FaApple, FaBitcoin, FaSpotify, FaYoutube } from "react-icons/fa";
+import { PlatformIcon } from "../components/PlatformIcon";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -676,38 +668,35 @@ const Home = () => {
   // Horizontal Circular Category & Platform Navigation Row (Monochrome & Real Data)
   const renderDiscoveryRail = () => {
     const navItems = [
-      { label: "Steam", icon: FaSteam, path: "/games?platform=Steam" },
-      { label: "Epic Games", icon: SiEpicgames, path: "/games?platform=Epic Games" },
-      { label: "PlayStation", icon: FaPlaystation, path: "/games?platform=PlayStation" },
-      { label: "Xbox", icon: FaXbox, path: "/games?platform=Xbox" },
-      { label: "Nintendo", icon: BsNintendoSwitch, path: "/games?platform=Nintendo" },
-      { label: "EA", icon: SiEa, path: "/games?platform=EA" },
-      { label: "Ubisoft", icon: SiUbisoft, path: "/games?platform=Ubisoft" },
-      { label: "Battle.net", icon: SiBattledotnet, path: "/games?platform=Battle.net" },
-      { label: "Rockstar Games", icon: SiRockstargames, path: "/games?platform=Rockstar Games" },
-      { label: "GOG", icon: SiGogdotcom, path: "/games?platform=GOG" },
+      { label: "Steam", path: "/games?platform=Steam" },
+      { label: "Epic Games", path: "/games?platform=Epic Games" },
+      { label: "PlayStation", path: "/games?platform=PlayStation" },
+      { label: "Xbox", path: "/games?platform=Xbox" },
+      { label: "Nintendo", path: "/games?platform=Nintendo" },
+      { label: "EA", path: "/games?platform=EA" },
+      { label: "Ubisoft", path: "/games?platform=Ubisoft" },
+      { label: "Battle.net", path: "/games?platform=Battle.net" },
+      { label: "Rockstar Games", path: "/games?platform=Rockstar Games" },
+      { label: "GOG", path: "/games?platform=GOG" },
     ];
 
     return (
       <div className="w-full bg-white py-5 select-none overflow-x-auto scrollbar-none">
         <div className="max-w-7xl mx-auto px-4 pr-10 sm:px-6 flex items-center justify-start md:justify-center gap-2 sm:gap-4 md:gap-6">
-          {navItems.map((item, idx) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={idx}
-                to={item.path}
-                className="group flex flex-col items-center gap-2 shrink-0 transition text-center w-[72px] sm:w-[80px] md:w-24"
-              >
-                <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-[#FAFAFA] group-hover:bg-zinc-900 border border-[#E5E5E5] group-hover:border-zinc-900 flex items-center justify-center shadow-sm group-hover:shadow-md transition-all duration-200 group-hover:scale-105">
-                  <Icon className="w-5 h-5 md:w-6 md:h-6 text-[#222222] group-hover:text-white transition-colors" />
-                </div>
-                <span className="text-[10px] md:text-xs font-semibold text-[#222222] group-hover:text-[#111111] transition-colors whitespace-normal leading-tight text-center max-w-full">
-                  {item.label}
-                </span>
-              </Link>
-            );
-          })}
+          {navItems.map((item, idx) => (
+            <Link
+              key={idx}
+              to={item.path}
+              className="group flex flex-col items-center gap-2 shrink-0 transition text-center w-[72px] sm:w-[80px] md:w-24"
+            >
+              <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-[#FAFAFA] group-hover:bg-zinc-900 border border-[#E5E5E5] group-hover:border-zinc-900 flex items-center justify-center shadow-sm group-hover:shadow-md transition-all duration-200 group-hover:scale-105">
+                <PlatformIcon platform={item.label} size={22} className="text-[#222222] group-hover:text-white transition-colors" />
+              </div>
+              <span className="text-[10px] md:text-xs font-semibold text-[#222222] group-hover:text-[#111111] transition-colors whitespace-normal leading-tight text-center max-w-full">
+                {item.label}
+              </span>
+            </Link>
+          ))}
         </div>
       </div>
     );
@@ -759,7 +748,7 @@ const Home = () => {
         discount: "-90%",
         discountBg: "bg-[#96F30E] text-black", // Lime green block
         bg: "bg-[#101010] border-[#222222] hover:border-[#96F30E]/50",
-        logo: FaXbox,
+        platform: "Xbox",
         logoColor: "text-[#96F30E]",
         path: "/games?search=xbox"
       },
@@ -795,7 +784,7 @@ const Home = () => {
         discount: "-70%",
         discountBg: "bg-white text-[#003087] text-[10px] xs:text-xs font-black px-3.5 py-1 rounded-full", // Oval white pill
         bg: "bg-[#003087] border-[#0043C0]/40 hover:border-[#0070D1]/60",
-        logo: FaPlaystation,
+        platform: "PlayStation",
         logoColor: "text-white",
         path: "/games?search=playstation"
       },
@@ -804,7 +793,7 @@ const Home = () => {
         discount: "-80%",
         discountBg: "bg-[#4c6c2b] text-[#a1f13b] text-[10px] xs:text-xs font-black px-2 py-0.5 rounded", // Dark green block with lime text
         bg: "bg-gradient-to-br from-[#171a21] to-[#1b2838] border-[#2a475e]/40 hover:border-[#66c0f4]/40",
-        logo: FaSteam,
+        platform: "Steam",
         logoColor: "text-[#66c0f4]",
         path: "/games?product_type=account"
       }
@@ -823,7 +812,11 @@ const Home = () => {
               >
                 {/* Logo Container (No text overlay) */}
                 <div className="flex items-center">
-                  {Icon && <Icon className={`w-5 h-5 xs:w-6 xs:h-6 sm:w-7 sm:h-7 shrink-0 ${card.logoColor}`} />}
+                  {card.platform ? (
+                    <PlatformIcon platform={card.platform} size={24} className={`w-5 h-5 xs:w-6 xs:h-6 sm:w-7 sm:h-7 shrink-0 ${card.logoColor}`} />
+                  ) : Icon ? (
+                    <Icon className={`w-5 h-5 xs:w-6 xs:h-6 sm:w-7 sm:h-7 shrink-0 ${card.logoColor}`} />
+                  ) : null}
                 </div>
 
                 {/* Bottom Discount */}

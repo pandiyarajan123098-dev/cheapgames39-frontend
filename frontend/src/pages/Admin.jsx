@@ -44,6 +44,7 @@ import {
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
+import { PlatformIcon } from "../components/PlatformIcon";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -1967,7 +1968,7 @@ const Admin = () => {
                             : "bg-white border border-[#E5E5E5] text-zinc-900 hover:bg-zinc-50 hover:border-zinc-300"
                         }`}
                       >
-                        <PlatformBadge platform={plat.name} showName={false} imgSize="w-4 h-4" />
+                        <PlatformIcon platform={plat.name} size={16} className={isSelected ? "text-white" : "text-zinc-700"} />
                         <span className={isSelected ? "text-white font-bold" : "text-zinc-900 font-bold"}>{plat.name}</span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                           isSelected ? "bg-white/25 text-white" : "bg-zinc-100 text-zinc-700"
@@ -2560,7 +2561,7 @@ const Admin = () => {
                           <td className="py-4 px-6">
                             <div className="flex items-center gap-3">
                               <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-50 border border-zinc-100 shrink-0">
-                                <PlatformBadge platform={plat.name} showName={false} imgSize="w-5 h-5" />
+                                <PlatformIcon platform={plat.name} size={18} className="text-zinc-700" />
                               </div>
                               <div>
                                 <span className="font-bold text-zinc-900 block">{plat.name}</span>
@@ -2634,7 +2635,7 @@ const Admin = () => {
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-zinc-50 border border-zinc-100 shrink-0">
-                            <PlatformBadge platform={plat.name} showName={false} imgSize="w-5 h-5" />
+                            <PlatformIcon platform={plat.name} size={20} className="text-zinc-700" />
                           </div>
                           <div className="min-w-0">
                             <h3 className="font-bold text-zinc-900 text-sm truncate">{plat.name}</h3>
