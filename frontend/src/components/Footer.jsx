@@ -2,7 +2,6 @@ import React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
-  ShieldCheck,
   InstagramLogo,
   DiscordLogo,
 } from '@phosphor-icons/react';
@@ -166,28 +165,21 @@ export const Footer = () => {
             © 2026 CG39 Game Store. All rights reserved.
           </p>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 sm:gap-6">
-            <span className="inline-flex items-center gap-2 text-[11px] font-semibold" style={{ color: '#A1A1AA' }}>
-              <ShieldCheck weight="fill" className="w-4 h-4 shrink-0" style={{ color: '#10B981' }} />
-              <span>UPI Accepted</span>
-              <span className="pl-2">Secure Checkout</span>
-            </span>
-            <div className="flex items-center gap-5">
-              <Link
-                to="/terms"
-                className="text-xs transition-colors hover:text-[#FFFFFF]"
-                style={{ color: '#A1A1AA', textDecoration: 'none' }}
-              >
-                Terms &amp; Refunds
-              </Link>
-              <Link
-                to="/privacy"
-                className="text-xs transition-colors hover:text-[#FFFFFF]"
-                style={{ color: '#A1A1AA', textDecoration: 'none' }}
-              >
-                Privacy Policy
-              </Link>
-            </div>
+          <div className="flex items-center justify-center gap-5">
+            <Link
+              to="/terms"
+              className="text-xs transition-colors hover:text-[#FFFFFF]"
+              style={{ color: '#A1A1AA', textDecoration: 'none' }}
+            >
+              Terms &amp; Refunds
+            </Link>
+            <Link
+              to="/privacy"
+              className="text-xs transition-colors hover:text-[#FFFFFF]"
+              style={{ color: '#A1A1AA', textDecoration: 'none' }}
+            >
+              Privacy Policy
+            </Link>
           </div>
         </div>
       </div>
