@@ -23,9 +23,7 @@ import OrderProcessingLoader from "../components/OrderProcessingLoader";
 import { FaWhatsapp } from "react-icons/fa";
 import { getWhatsAppOrderUrl } from "../utils/whatsapp";
 import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
-import { clearCg39SessionStorage, openInNewTab } from "../utils/apiCache";
-
-const API_BASE = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { clearCg39SessionStorage, openInNewTab, API_URL as API_BASE } from "../utils/apiCache";
 
 // Safe UUID Generator
 const generateUUID = () => {

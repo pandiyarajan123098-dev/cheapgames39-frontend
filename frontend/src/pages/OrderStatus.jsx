@@ -29,9 +29,7 @@ import { FaWhatsapp } from "react-icons/fa";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { getWhatsAppOrderUrl } from "../utils/whatsapp";
 import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
-import { openInNewTab } from "../utils/apiCache";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { openInNewTab, API_URL as API } from "../utils/apiCache";
 
 /* ─── Status helpers ─────────────────────────────────────────────── */
 const getStatusDisplay = (status, paymentStatus) => {

@@ -22,9 +22,7 @@ import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FaWhatsapp } from "react-icons/fa";
 import { getWhatsAppOrderUrl, WHATSAPP_SUPPORT_NUMBER } from "../utils/whatsapp";
 import { PlatformBadge } from "../components/PlatformBadge";
-import { cachedGet, openInNewTab } from "../utils/apiCache";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { cachedGet, openInNewTab, API_URL as API } from "../utils/apiCache";
 
 /* ─── Status badge helpers ────────────────────────────────────────── */
 const getOrderStatusDisplay = (status, paymentStatus) => {

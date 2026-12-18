@@ -14,9 +14,7 @@ import {
 import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
-import { cachedGet } from "../utils/apiCache";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { cachedGet, API_URL as API } from "../utils/apiCache";
 
 const Cart = () => {
   const { cart, updateCartItem, removeFromCart } = useCart();

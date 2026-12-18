@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useWishlist } from "../context/WishlistContext";
 import { toast } from "sonner";
-import { cachedGet } from "../utils/apiCache";
+import { cachedGet, API_URL as API } from "../utils/apiCache";
 import {
   Heart,
   WarningCircle,
@@ -13,8 +13,6 @@ import {
 } from "@phosphor-icons/react";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { GameCard } from "../components/GameCard";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
 /* ─── Skeleton card matching step 1 GameCard visual structure ─── */
 const SkeletonCard = () => (

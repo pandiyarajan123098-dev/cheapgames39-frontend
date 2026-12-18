@@ -66,7 +66,7 @@ import { FaWhatsapp } from "react-icons/fa";
 import { GameIcon as Gamepad2 } from "./PlatformBadge";
 import { PlatformIcon } from "./PlatformIcon";
 import axios from "axios";
-import { cachedGet } from "../utils/apiCache";
+import { cachedGet, API_URL } from "../utils/apiCache";
 
 export const Header = () => {
   const { user, logout, logoutLoading } = useAuth();
@@ -144,7 +144,7 @@ export const Header = () => {
   // Fetch categories dynamically on mount (shared deduplicated cache)
   useEffect(() => {
     let active = true;
-    cachedGet(`${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/categories`)
+    cachedGet(`${API_URL}/categories`)
       .then((data) => {
         if (active) setCategories(data || []);
       })
@@ -189,7 +189,7 @@ export const Header = () => {
       }
       try {
         const res = await axios.get(
-          `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/games?search=${encodeURIComponent(
+          `${API_URL}/games?search=${encodeURIComponent(
             q
           )}&limit=5&page=0`
         );

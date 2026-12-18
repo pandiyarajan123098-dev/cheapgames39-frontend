@@ -45,9 +45,7 @@ import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { PlatformBadge, getPlatformAccountType, GameIcon } from "../components/PlatformBadge";
 import { PlatformIcon } from "../components/PlatformIcon";
-import { invalidateApiCache } from "../utils/apiCache";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { invalidateApiCache, API_URL as API } from "../utils/apiCache";
 
 const PLATFORM_OPTIONS = [
   "Steam",

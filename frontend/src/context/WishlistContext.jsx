@@ -10,9 +10,9 @@ import axios from "axios";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
 import { toast } from "sonner";
+import { API_URL as API } from "../utils/apiCache";
 
 const WishlistContext = createContext();
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
 export const WishlistProvider = ({ children }) => {
   const { user, accessToken, loading: authLoading } = useAuth();

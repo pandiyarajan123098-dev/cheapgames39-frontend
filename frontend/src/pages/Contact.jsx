@@ -22,10 +22,7 @@ import {
 import { FaWhatsapp } from "react-icons/fa";
 import { GameIcon as Gamepad2 } from "../components/PlatformBadge";
 import { Breadcrumbs } from "../components/Breadcrumbs";
-
-const API =
-  process.env.REACT_APP_BACKEND_URL ||
-  "https://cheapgames39-backend-1.onrender.com";
+import { BACKEND_URL as API } from "../utils/apiCache";
 
 const WHATSAPP_NUMBER = "916379490178";
 const INSTAGRAM_URL = "https://instagram.com/cheapgames39.official";

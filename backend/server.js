@@ -222,7 +222,9 @@ app.use(
         /^http:\/\/10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
         /^http:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin)
       );
-      if (isLocal || allowedOrigins.includes(origin)) {
+      const isVercelOrigin =
+        origin.startsWith("https://") && origin.endsWith(".vercel.app");
+      if (isLocal || isVercelOrigin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
         callback(new Error("Not allowed by CORS"));

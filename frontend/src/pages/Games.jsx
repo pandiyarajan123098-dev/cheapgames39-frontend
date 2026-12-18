@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import { useSearchParams } from "react-router-dom";
-import { cachedGet } from "../utils/apiCache";
+import { cachedGet, BACKEND_URL as API } from "../utils/apiCache";
 import { 
   MagnifyingGlass as Search, 
   CaretLeft as ChevronLeft, 
@@ -54,9 +54,6 @@ import { Breadcrumbs } from "../components/Breadcrumbs";
 import { StoreLoader } from "../components/StoreLoader";
 
 const Gamepad = Gamepad2;
-
-
-const API = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
 const LIMIT = 12; // 12 items fills 4-column and 3-column grids perfectly!
 
 const FALLBACK_PLATFORMS = [

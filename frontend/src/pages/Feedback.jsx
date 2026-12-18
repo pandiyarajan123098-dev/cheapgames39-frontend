@@ -6,8 +6,7 @@ import { FaWhatsapp } from "react-icons/fa";
 import { useAuth } from "../context/AuthContext";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { WHATSAPP_SUPPORT_NUMBER } from "../utils/whatsapp";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { API_URL as API } from "../utils/apiCache";
 
 const FEEDBACK_CATEGORIES = [
   "Store Experience",

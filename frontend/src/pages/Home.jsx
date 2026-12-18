@@ -11,10 +11,8 @@ import { useWishlist } from "../context/WishlistContext";
 import { useAuth } from "../context/AuthContext";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { StoreLoader } from "../components/StoreLoader";
-import { cachedGet, invalidateApiCache } from "../utils/apiCache";
+import { cachedGet, invalidateApiCache, API_URL as API } from "../utils/apiCache";
 import { SAMPLE_REVIEWS, summarizeReviews } from "../data/sampleReviews";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
 const SectionHeader = ({ eyebrow, title, accent, action, onAction }) => (
   <div className="flex items-end justify-between mb-6 pb-2 border-b border-[#E5E5E5] select-none relative">

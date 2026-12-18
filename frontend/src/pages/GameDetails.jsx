@@ -22,9 +22,7 @@ import { PlatformBadge, getPlatformAccountType, PlatformIcon } from "../componen
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { StoreLoader } from "../components/StoreLoader";
-import { cachedGet } from "../utils/apiCache";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import { cachedGet, API_URL as API } from "../utils/apiCache";
 
 const getDiscountPercent = (steamPrice, price) => {
   if (!steamPrice || steamPrice <= price) return 0;
