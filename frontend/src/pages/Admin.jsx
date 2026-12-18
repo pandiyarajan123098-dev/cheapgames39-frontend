@@ -1,64 +1,28 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import { useAuth, isAdminUser } from '../context/AuthContext';
-import { 
-  SquaresFour,
-  Package,
-  Users,
-  Folders,
-  Monitor,
-  Tag,
-  ChartLineUp,
-  CurrencyInr,
-  Gear,
+import {
   MagnifyingGlass,
-  Plus,
-  PencilSimple,
-  Trash,
-  Eye,
-  Funnel,
-  SortAscending,
-  DownloadSimple,
   ArrowClockwise,
-  Bell,
-  UserCircle,
-  SignOut,
-  ArrowLeft,
-  CheckCircle,
-  XCircle,
-  Warning,
-  Info,
-  Clock,
-  ChatCircle,
-  UserGear,
-  Pulse,
-  CaretRight,
   List,
   Star,
   Copy,
-  Lock,
-  LockOpen,
-  Sparkle,
   X
 } from "@phosphor-icons/react";
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
-import { PlatformBadge, getPlatformAccountType, GameIcon } from "../components/PlatformBadge";
+import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { invalidateApiCache, API_URL as API } from "../utils/apiCache";
+import { buildHomeSections, isBannerGame } from "../utils/storefrontSections";
 
-const PLATFORM_OPTIONS = [
-  "Steam",
-  "Epic Games",
-  "PlayStation",
-  "Xbox",
-  "Nintendo",
-  "EA",
-  "Ubisoft",
-  "Battle.net",
-  "Rockstar Games",
-  "GOG"
-];
+const CONFIRMED_ORDER_STATUSES = new Set([
+  "processing",
+  "delivery",
+  "delivered",
+  "completed",
+  "paid",
+]);
 
 const timeAgo = (dateStr) => {
   if (!dateStr) return "Just now";
@@ -85,6 +49,7 @@ const Admin = () => {
 
   // Active navigation tab
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [sectionTab, setSectionTab] = useState("hero");
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
   // Core Data Lists
@@ -175,6 +140,10 @@ const Admin = () => {
   const [orderStatusFilter, setOrderStatusFilter] = useState("ALL");
   const [orderSort, setOrderSort] = useState("newest");
 
+  // Users Search & Role Filter
+  const [userSearch, setUserSearch] = useState("");
+  const [userRoleFilter, setUserRoleFilter] = useState("ALL");
+
   // Games search & filters
   const [gameSearch, setGameSearch] = useState("");
   const [gamePlatformFilter, setGamePlatformFilter] = useState("ALL");
@@ -197,7 +166,6 @@ const Admin = () => {
   const [activityLogs, setActivityLogs] = useState([]);
   const [logPage, setLogPage] = useState(1);
   const [logTotalPages, setLogTotalPages] = useState(1);
-  const [logFilterAction, setLogFilterAction] = useState("");
   const [logFilterResourceType, setLogFilterResourceType] = useState("");
   const [logSearch, setLogSearch] = useState("");
 
@@ -209,7 +177,6 @@ const Admin = () => {
         limit: 25,
         search: logSearch
       };
-      if (logFilterAction) params.action = logFilterAction;
       if (logFilterResourceType) params.resource_type = logFilterResourceType;
 
       const res = await axios.get(`${API}/admin/activity-logs`, {
@@ -271,15 +238,7 @@ const Admin = () => {
     }
   };
 
-  const logActivity = (action, target, type = "info") => {
-    // Audit logging is now managed server-side.
-    // Frontend stub preserved as a no-op to ensure zero regression.
-  };
-
-  // Refresh all dashboard registries
-  // useCallback ensures a stable reference so the auth useEffect below
-  // can list it as a dependency without triggering repeated calls.
-  const refreshAllData = React.useCallback(() => {
+  const refreshAllData = useCallback(() => {
     fetchGames();
     fetchCategories();
     fetchPlatforms();
@@ -307,20 +266,20 @@ const Admin = () => {
     refreshAllData();
   }, [user, navigate, refreshAllData]);
 
-  // Fetch activity logs and reset quick-add selector when activeTab changes
+  // Reset quick-add selector and load logs when switching tabs
   useEffect(() => {
     setQuickAddGameId("");
     if (activeTab === "activity") {
       fetchActivityLogs(1);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, logFilterAction, logFilterResourceType]);
+  }, [activeTab, sectionTab, logFilterResourceType]);
 
   /* ================= FETCH REGISTRIES ================= */
   const fetchGames = async () => {
     try {
       setLoadingGames(true);
-      const res = await axios.get(`${API}/games?include_banners=true`);
+      const res = await axios.get(`${API}/games?include_locked=true`);
       setGames(res.data || []);
     } catch (err) {
       console.error("Games fetch error:", err);
@@ -334,32 +293,7 @@ const Admin = () => {
     try {
       setLoadingCategories(true);
       const res = await axios.get(`${API}/categories`);
-      const cats = res.data || [];
-      setCategories(cats);
-
-      // Automatically seed banner categories if missing
-      const bannersCat = cats.find(c => c.name.toLowerCase() === "banners");
-      const promoCat = cats.find(c => c.name.toLowerCase() === "promo banners");
-      
-      if (accessToken && (!bannersCat || !promoCat)) {
-        let updated = false;
-        if (!bannersCat) {
-          await axios.post(`${API}/admin/categories`, { name: "Banners" }, {
-            headers: { Authorization: `Bearer ${accessToken}` }
-          });
-          updated = true;
-        }
-        if (!promoCat) {
-          await axios.post(`${API}/admin/categories`, { name: "Promo Banners" }, {
-            headers: { Authorization: `Bearer ${accessToken}` }
-          });
-          updated = true;
-        }
-        if (updated) {
-          const refreshed = await axios.get(`${API}/categories`);
-          setCategories(refreshed.data || []);
-        }
-      }
+      setCategories(res.data || []);
     } catch (err) {
       console.error("Categories fetch error:", err);
     } finally {
@@ -420,7 +354,6 @@ const Admin = () => {
       });
       if (res.status === 200) {
         toast.success(`Review ${status} successfully`);
-        logActivity(`Review status updated to ${status}`, `${gameTitle} by ${customerName}`, "success");
         fetchAdminReviews();
       }
     } catch (err) {
@@ -488,7 +421,6 @@ const Admin = () => {
         headers: { Authorization: `Bearer ${accessToken}` }
       });
       toast.success("Store configurations updated successfully!");
-      logActivity("Updated Settings", "Store config changes saved", "success");
     } catch (err) {
       console.error("Settings save error:", err);
       toast.error(err.response?.data?.error || "Failed to update settings");
@@ -517,13 +449,11 @@ const Admin = () => {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
         toast.success("Category updated successfully");
-        logActivity("Updated Category", categoryName.trim(), "success");
       } else {
         await axios.post(`${API}/admin/categories`, { name: categoryName.trim() }, {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
         toast.success("Category created successfully");
-        logActivity("Created Category", categoryName.trim(), "success");
       }
       setCategoryName("");
       setEditingCategory(null);
@@ -546,7 +476,6 @@ const Admin = () => {
         headers: { Authorization: `Bearer ${accessToken}` }
       });
       toast.success("Category deleted successfully");
-      logActivity("Deleted Category", `Category #${id}`, "warning");
       fetchCategories();
       fetchStats();
     } catch (err) {
@@ -572,11 +501,10 @@ const Admin = () => {
     reader.onload = async () => {
       try {
         const base64Data = reader.result;
-        const folder = activeTab === "banners" ? "banners" : "games";
         const res = await axios.post(`${API}/admin/upload`, {
           base64Data,
           fileName: file.name,
-          folder: folder
+          folder: "games"
         }, {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
@@ -604,9 +532,9 @@ const Admin = () => {
   /* ================= GAMES CRUD ================= */
   const handleOpenAddGame = (preset = {}) => {
     setEditingGame(null);
-    const firstRegularCat = categories.find(c => c.name.toLowerCase() !== "banners" && c.name.toLowerCase() !== "promo banners");
+    const firstRegularCat = categories.find(c => !isBannerGame({ categories: c }));
     const bundleCat = categories.find(c => c.name.toLowerCase() === "bundle games");
-    const steamPlat = platforms.find(p => p.slug === 'steam');
+    const steamPlat = platforms.find(p => p.slug === 'steam') || platforms[0];
     const useBundleCat = preset.is_bundle && bundleCat;
     setGameFormData({
       title: '',
@@ -614,7 +542,7 @@ const Admin = () => {
       steam_price: '',
       price: '',
       category_id: useBundleCat ? bundleCat.id.toString() : (firstRegularCat?.id?.toString() || ''),
-      platform: 'Steam',
+      platform: steamPlat?.name || 'Steam',
       platform_id: steamPlat?.id || '',
       image_url: '',
       is_new: Boolean(preset.is_new),
@@ -686,14 +614,19 @@ const Admin = () => {
       }
     }
 
+    const matchedPlat =
+      platforms.find(p => p.id === game.platform_id) ||
+      platforms.find(p => p.name.toLowerCase() === (game.platform || 'steam').toLowerCase()) ||
+      platforms[0];
+
     setGameFormData({
       title: game.title || '',
       description: game.description || '',
       steam_price: game.steam_price?.toString() || '',
       price: game.price?.toString() || '',
       category_id: game.category_id?.toString() || '',
-      platform: game.platform || 'Steam',
-      platform_id: game.platform_id || '',
+      platform: matchedPlat?.name || game.platform || 'Steam',
+      platform_id: game.platform_id || matchedPlat?.id || '',
       image_url: game.image_url || '',
       is_new: game.is_new ?? false,
       is_bundle: game.is_bundle ?? false,
@@ -713,27 +646,27 @@ const Admin = () => {
   const handleSubmitGame = async (e) => {
     e.preventDefault();
 
-    const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id.toString());
-    const isBannerCategory = selectedCat && (
-      selectedCat.name.toLowerCase() === "banners" || 
-      selectedCat.name.toLowerCase() === "promo banners"
-    );
+    const parsedPrice = parseFloat(gameFormData.price);
+    const parsedSteam = gameFormData.steam_price ? parseFloat(gameFormData.steam_price) : null;
 
-    const finalPriceVal = isBannerCategory ? "0" : gameFormData.price;
-
-    if (!gameFormData.title.trim() || !finalPriceVal || !gameFormData.category_id) {
-      toast.error("Please fill in all required fields");
+    if (!gameFormData.title.trim() || !gameFormData.category_id || Number.isNaN(parsedPrice) || parsedPrice <= 0) {
+      toast.error("Enter a valid title, category, and sale price above ₹0");
       return;
     }
-    
-    if (!isBannerCategory && gameFormData.is_structured && !gameFormData.overview.trim()) {
+
+    if (parsedSteam !== null && (Number.isNaN(parsedSteam) || parsedSteam <= 0)) {
+      toast.error("Steam / MRP price must be greater than ₹0");
+      return;
+    }
+
+    if (gameFormData.is_structured && !gameFormData.overview.trim()) {
       toast.error("Overview is required for structured descriptions");
       return;
     }
 
     try {
       let finalDescription = gameFormData.description.trim();
-      if (!isBannerCategory && gameFormData.is_structured) {
+      if (gameFormData.is_structured) {
         const cleanedFeatures = gameFormData.features
           .map(f => f.trim())
           .filter(f => f.length > 0);
@@ -782,39 +715,38 @@ const Admin = () => {
       const payload = {
         title: gameFormData.title.trim(),
         description: finalDescription,
-        steam_price: !isBannerCategory && gameFormData.steam_price ? parseFloat(gameFormData.steam_price) : null,
-        price: parseFloat(finalPriceVal),
+        steam_price: parsedSteam,
+        price: parsedPrice,
         category_id: gameFormData.category_id,
-        platform: isBannerCategory ? 'Steam' : (gameFormData.platform || 'Steam'),
-        platform_id: isBannerCategory ? (platforms.find(p => p.slug === 'steam')?.id || null) : (gameFormData.platform_id || null),
+        platform: gameFormData.platform || 'Steam',
+        platform_id: gameFormData.platform_id || null,
         image_url: gameFormData.image_url.trim(),
-        is_new: isBannerCategory ? false : gameFormData.is_new,
-        is_bundle: isBannerCategory ? false : gameFormData.is_bundle,
-        in_stock: isBannerCategory ? true : gameFormData.in_stock,
-        display_order: gameFormData.display_order ? parseInt(gameFormData.display_order) : 0,
+        is_new: gameFormData.is_new,
+        is_bundle: gameFormData.is_bundle,
+        in_stock: gameFormData.in_stock,
+        display_order: gameFormData.display_order ? parseInt(gameFormData.display_order, 10) : 0,
       };
 
       if (editingGame) {
         await axios.put(`${API}/games/${editingGame.id}`, payload, {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
-        toast.success("Saved successfully");
-        logActivity("Updated Item", payload.title, "success");
+        toast.success("Game updated successfully");
       } else {
         await axios.post(`${API}/games`, payload, {
           headers: { Authorization: `Bearer ${accessToken}` }
         });
-        toast.success("Created successfully");
-        logActivity("Created Item", payload.title, "success");
+        toast.success("Game added to catalog");
       }
       setShowGameModal(false);
       setEditingGame(null);
       invalidateApiCache("/games");
       fetchGames();
+      fetchPlatforms();
       fetchStats();
     } catch (err) {
       console.error(err);
-      toast.error(err.response?.data?.error || "Failed to save parameters");
+      toast.error(err.response?.data?.error || "Failed to save game");
     }
   };
 
@@ -825,13 +757,13 @@ const Admin = () => {
         headers: { Authorization: `Bearer ${accessToken}` }
       });
       toast.success("Game removed from catalog");
-      logActivity("Deleted Game", `Game #${id}`, "warning");
       invalidateApiCache("/games");
       fetchGames();
+      fetchPlatforms();
       fetchStats();
     } catch (err) {
       console.error(err);
-      toast.error("Failed to delete game");
+      toast.error(err.response?.data?.error || "Failed to delete game");
     }
   };
 
@@ -851,8 +783,8 @@ const Admin = () => {
           ...res.data
         }));
       }
-      await fetchOrders();
-      await fetchStats();
+      invalidateApiCache("/games");
+      await Promise.all([fetchOrders(), fetchStats(), fetchGames()]);
     } catch (err) {
       console.error("Order update error:", err);
       toast.error(err.response?.data?.error || "Failed to update order details");
@@ -864,13 +796,11 @@ const Admin = () => {
   const handleVerifyPayment = (orderId) => {
     if (!window.confirm("Verify transaction and mark order as PAID / Processing?")) return;
     handleUpdateOrderField(orderId, { payment_status: "verified", status: "processing" });
-    logActivity("Verified Payment (Processing)", `Order #${orderId.slice(0,8)}`, "success");
   };
 
   const handleRejectPayment = (orderId) => {
     if (!window.confirm("Mark payment as REJECTED? The customer will be able to resubmit verification details.")) return;
     handleUpdateOrderField(orderId, { payment_status: "rejected", status: "created" });
-    logActivity("Rejected Payment (Pending Payment)", `Order #${orderId.slice(0,8)}`, "warning");
   };
 
   const handleSaveDeliveryDetails = (orderId) => {
@@ -880,26 +810,22 @@ const Admin = () => {
       delivery_method: deliveryMethod,
       delivery_details: deliveryDetails
     });
-    logActivity("Dispatched Credentials", `Order #${orderId.slice(0,8)} (${deliveryMethod})`, "success");
   };
 
   const handleCompleteOrder = (orderId) => {
     if (!window.confirm("Mark this order as COMPLETED?")) return;
     handleUpdateOrderField(orderId, { status: "completed" });
-    logActivity("Completed Order", `Order #${orderId.slice(0,8)}`, "success");
   };
 
   const handleSaveAdminNotes = (orderId) => {
     handleUpdateOrderField(orderId, {
       admin_notes: tempNotes
     });
-    logActivity("Saved Admin Notes", `Order #${orderId.slice(0,8)}`, "info");
   };
 
   const handleCancelOrder = (orderId) => {
     if (!window.confirm("Are you sure you want to cancel this order?")) return;
     handleUpdateOrderField(orderId, { status: "cancelled" });
-    logActivity("Cancelled Order", `Order #${orderId.slice(0,8)}`, "warning");
   };
 
   const handleOpenOrderDrawer = (order) => {
@@ -930,65 +856,116 @@ const Admin = () => {
   const calculatedStats = useMemo(() => {
     const today = new Date().toDateString();
     const todayOrders = orders.filter(o => new Date(o.created_at).toDateString() === today);
-    const awaitingVerif = orders.filter(o => o.status === 'submitted' || o.payment_status === 'submitted' || o.payment_status === 'verification_pending');
+    const awaitingVerif = orders.filter(
+      o =>
+        o.status !== "cancelled" &&
+        (o.status === 'submitted' ||
+          o.payment_status === 'submitted' ||
+          o.payment_status === 'verification_pending')
+    );
     const processing = orders.filter(o => o.status === 'processing');
-    const todayCompleted = todayOrders.filter(o => ["completed", "paid", "verified", "delivered", "delivery", "processing"].includes(o.status) || ["paid", "verified"].includes(o.payment_status));
+    const completedList = orders.filter(
+      o =>
+        o.status !== "cancelled" &&
+        (["completed", "paid", "verified", "delivered", "delivery", "processing"].includes(o.status) ||
+          ["paid", "verified"].includes(o.payment_status))
+    );
+    const todayCompleted = todayOrders.filter(
+      o =>
+        o.status !== "cancelled" &&
+        (["completed", "paid", "verified", "delivered", "delivery", "processing"].includes(o.status) ||
+          ["paid", "verified"].includes(o.payment_status))
+    );
     const todayRevSum = todayCompleted.reduce((sum, o) => sum + (o.total_price || 0), 0);
+    const avgOrderValue = completedList.length > 0 ? Math.round((stats.revenue || 0) / completedList.length) : 0;
 
     return {
       todayOrdersCount: todayOrders.length,
       awaitingVerificationCount: awaitingVerif.length,
       processingCount: processing.length,
-      todayRevenue: todayRevSum
+      todayRevenue: todayRevSum,
+      avgOrderValue,
+      completedCount: completedList.length,
     };
-  }, [orders]);
+  }, [orders, stats.revenue]);
 
-  // Dynamic Platform counts from real catalog
-  const platformCounts = useMemo(() => {
+  // Aggregate confirmed customer purchases per game directly from admin orders
+  const purchaseMetricsByGameId = useMemo(() => {
     const map = {};
-    PLATFORM_OPTIONS.forEach(p => { map[p] = 0; });
-    games.forEach(g => {
-      const p = g.platform || "Steam";
-      map[p] = (map[p] || 0) + 1;
+    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+
+    orders.forEach(ord => {
+      const status = (ord.status || "").toLowerCase();
+      const payStatus = (ord.payment_status || "").toLowerCase();
+      if (status === "cancelled" || payStatus === "rejected") return;
+      const confirmed =
+        CONFIRMED_ORDER_STATUSES.has(status) ||
+        payStatus === "paid" ||
+        payStatus === "verified";
+      if (!confirmed) return;
+
+      const createdMs = new Date(ord.created_at || 0).getTime();
+      (ord.order_items || []).forEach(item => {
+        const gameId = item.game_id || item.games?.id;
+        if (!gameId) return;
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        const rev = (Number(item.price) || 0) * qty;
+        if (!map[gameId]) {
+          map[gameId] = { sales_count: 0, recent_sales_count: 0, sales_revenue: 0 };
+        }
+        map[gameId].sales_count += qty;
+        map[gameId].sales_revenue += rev;
+        if (createdMs >= thirtyDaysAgoMs) {
+          map[gameId].recent_sales_count += qty;
+        }
+      });
     });
     return map;
-  }, [games]);
-
-  // Dynamic Promotional Deals from real catalog
-  const dealsGames = useMemo(() => {
-    return games
-      .filter(g => g.steam_price && g.steam_price > g.price)
-      .sort((a, b) => {
-        const discA = (a.steam_price - a.price) / a.steam_price;
-        const discB = (b.steam_price - b.price) / b.steam_price;
-        return discB - discA;
-      });
-  }, [games]);
-
-  // Dynamic Best-Selling Games from real orders
-  const bestSellingGames = useMemo(() => {
-    const counts = {};
-    orders.forEach(ord => {
-      ord.order_items?.forEach(item => {
-        const title = item.games?.title;
-        if (!title || title.toLowerCase() === "game title") return;
-        const image = item.games?.image_url || "";
-        if (!counts[title]) {
-          counts[title] = { title, image, count: 0, revenue: 0 };
-        }
-        counts[title].count += item.quantity || 1;
-        counts[title].revenue += (item.price || 0) * (item.quantity || 1);
-      });
-    });
-    return Object.values(counts).sort((a, b) => b.count - a.count).slice(0, 8);
   }, [orders]);
+
+  // Exclude legacy banner records from catalog and merge live purchase metrics
+  const catalogGames = useMemo(() => {
+    return games
+      .filter(g => !isBannerGame(g))
+      .map(g => {
+        const live = purchaseMetricsByGameId[g.id];
+        if (!live) return g;
+        return {
+          ...g,
+          sales_count: Math.max(Number(g.sales_count) || 0, live.sales_count),
+          recent_sales_count: Math.max(Number(g.recent_sales_count) || 0, live.recent_sales_count),
+          sales_revenue: Math.max(Number(g.sales_revenue) || 0, Math.round(live.sales_revenue * 100) / 100),
+        };
+      });
+  }, [games, purchaseMetricsByGameId]);
+
+  const regularCategories = useMemo(() => {
+    return categories.filter(c => !isBannerGame({ categories: c }));
+  }, [categories]);
+
+  // Purchase-driven ranking for all 6 Storefront Home Sections (mirrors Home.jsx)
+  const homeSections = useMemo(() => buildHomeSections(catalogGames), [catalogGames]);
+
+  // Dynamic Best-Selling Games from confirmed customer orders (for Overview)
+  const bestSellingGames = useMemo(() => {
+    return homeSections.bestSellingGames
+      .filter(g => (Number(g.sales_count) || 0) > 0)
+      .slice(0, 8)
+      .map(g => ({
+        id: g.id,
+        title: g.title,
+        image: g.image_url || "",
+        count: Number(g.sales_count) || 0,
+        revenue: Math.round(Number(g.sales_revenue) || 0),
+      }));
+  }, [homeSections]);
 
   const filteredOrders = useMemo(() => {
     let result = [...orders];
 
     if (orderStatusFilter !== "ALL") {
       if (orderStatusFilter === "PENDING_PAYMENT") {
-        result = result.filter(o => o.status === "pending_payment" || o.payment_status === "pending");
+        result = result.filter(o => o.status === "pending_payment" || o.status === "created" || (o.payment_status === "pending" && o.status !== "cancelled" && o.status !== "completed" && o.status !== "processing"));
       } else if (orderStatusFilter === "SUBMITTED") {
         result = result.filter(o => o.status === "submitted" || o.payment_status === "submitted" || o.payment_status === "verification_pending");
       } else if (orderStatusFilter === "PAID") {
@@ -1027,23 +1004,22 @@ const Admin = () => {
     return result;
   }, [orders, orderStatusFilter, orderSearch, orderSort]);
 
-  // Dynamic Platform counts from real database-driven platforms & games
+  // Dynamic Platform counts from catalogGames (includes locked-platform games, excludes banners)
   const platformProductCounts = useMemo(() => {
-    const map = { ALL: games.length };
+    const map = { ALL: catalogGames.length };
     platforms.forEach(p => {
-      map[p.id] = games.filter(g => 
+      map[p.id] = catalogGames.filter(g => 
         g.platform_id === p.id || 
         g.platforms?.id === p.id || 
         (g.platform && g.platform.toLowerCase() === p.name.toLowerCase())
       ).length;
     });
     return map;
-  }, [games, platforms]);
+  }, [catalogGames, platforms]);
 
   const filteredGames = useMemo(() => {
-    let result = [...games];
+    let result = [...catalogGames];
 
-    // Filter by Platform
     if (gamePlatformFilter !== "ALL") {
       result = result.filter(g => {
         if (g.platform_id === gamePlatformFilter) return true;
@@ -1058,18 +1034,15 @@ const Admin = () => {
       });
     }
 
-    // Filter by Category/Genre
     if (gameCategoryFilter !== "ALL") {
       result = result.filter(g => g.category_id?.toString() === gameCategoryFilter);
     }
 
-    // Filter by Stock Status
     if (gameStockFilter !== "ALL") {
       const stockBool = gameStockFilter === "IN_STOCK";
       result = result.filter(g => (g.in_stock ?? true) === stockBool);
     }
 
-    // Filter by Search Query
     if (gameSearch.trim()) {
       const q = gameSearch.toLowerCase();
       result = result.filter(g => 
@@ -1081,7 +1054,6 @@ const Admin = () => {
       );
     }
 
-    // Sorting
     if (gameSort === "newest") {
       result.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     } else if (gameSort === "oldest") {
@@ -1094,14 +1066,16 @@ const Admin = () => {
       result.sort((a, b) => a.title.localeCompare(b.title));
     } else if (gameSort === "priority") {
       result.sort((a, b) => (a.display_order ?? 9999) - (b.display_order ?? 9999));
+    } else if (gameSort === "most_purchased") {
+      result.sort((a, b) => (Number(b.sales_count) || 0) - (Number(a.sales_count) || 0));
     }
 
     return result;
-  }, [games, gamePlatformFilter, gameCategoryFilter, gameStockFilter, gameSearch, gameSort, platforms]);
+  }, [catalogGames, gamePlatformFilter, gameCategoryFilter, gameStockFilter, gameSearch, gameSort, platforms]);
 
   const lowStockGames = useMemo(() => {
-    return games.filter(g => g.in_stock === false);
-  }, [games]);
+    return catalogGames.filter(g => g.in_stock === false);
+  }, [catalogGames]);
 
   const recentOrders = useMemo(() => {
     return orders.slice(0, 5);
@@ -1111,51 +1085,44 @@ const Admin = () => {
     return usersList.slice(0, 5);
   }, [usersList]);
 
-  const adminUsers = useMemo(() => {
-    return usersList.filter(u => u.role === "admin");
-  }, [usersList]);
+  const filteredUsers = useMemo(() => {
+    let list = [...usersList];
+    if (userRoleFilter === "admin") {
+      list = list.filter(u => u.role === "admin");
+    } else if (userRoleFilter === "user") {
+      list = list.filter(u => u.role !== "admin");
+    }
+    if (userSearch.trim()) {
+      const q = userSearch.toLowerCase();
+      list = list.filter(
+        u =>
+          (u.full_name || "").toLowerCase().includes(q) ||
+          (u.email || "").toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [usersList, userRoleFilter, userSearch]);
 
-  const verifiedPayments = useMemo(() => {
-    return orders.filter(o => o.transaction_id);
-  }, [orders]);
+  const pendingReviewsCount = useMemo(() => {
+    return reviews.filter(r => r.status === "pending").length;
+  }, [reviews]);
 
-  const nonBannerGames = useMemo(() => {
-    return games.filter(g => {
-      const cat = (g.categories?.name || "").toLowerCase();
-      return cat !== "banners" && cat !== "promo banners";
-    });
-  }, [games]);
-
-  const latestCollectionGames = useMemo(() => {
-    return nonBannerGames.filter(g => g.is_new === true);
-  }, [nonBannerGames]);
-
-  const comboCollectionGames = useMemo(() => {
-    return nonBannerGames.filter(g => g.is_bundle === true || g.categories?.name?.toLowerCase() === "bundle games");
-  }, [nonBannerGames]);
-
-  // Sidebar navigation elements
+  // Clean, streamlined sidebar navigation (no unnecessary icons)
   const sidebarItemsStore = [
-    { id: "dashboard", label: "Dashboard", icon: <SquaresFour className="w-5 h-5" /> },
-    { id: "products", label: "Games", icon: <GameIcon className="w-5 h-5" /> },
-    { id: "latest", label: "Latest Games", icon: <Sparkle className="w-5 h-5" /> },
-    { id: "combos", label: "Combo Games", icon: <Package className="w-5 h-5" /> },
-    { id: "banners", label: "Banners", icon: <Monitor className="w-5 h-5" /> },
-    { id: "orders", label: "Orders", icon: <Package className="w-5 h-5" /> },
-    { id: "reviews", label: "Reviews", icon: <Star className="w-5 h-5" /> },
-    { id: "users", label: "Customers", icon: <Users className="w-5 h-5" /> },
-    { id: "categories", label: "Categories", icon: <Folders className="w-5 h-5" /> },
-    { id: "platforms", label: "Platforms", icon: <Monitor className="w-5 h-5" /> },
-    { id: "offers", label: "Offers & Deals", icon: <Tag className="w-5 h-5" /> },
-    { id: "payments", label: "Payments", icon: <CurrencyInr className="w-5 h-5" /> },
-    { id: "analytics", label: "Analytics", icon: <ChartLineUp className="w-5 h-5" /> },
-    { id: "support", label: "Support", icon: <ChatCircle className="w-5 h-5" /> },
-    { id: "settings", label: "Settings", icon: <Gear className="w-5 h-5" /> },
+    { id: "dashboard", label: "Overview" },
+    { id: "sections", label: "Home Sections" },
+    { id: "products", label: "Games", count: catalogGames.length },
+    { id: "orders", label: "Orders", badge: pendingOrders.length },
+    { id: "reviews", label: "Reviews", badge: pendingReviewsCount },
+    { id: "users", label: "Users" },
+    { id: "categories", label: "Categories" },
+    { id: "platforms", label: "Platforms" },
+    { id: "support", label: "Support & Feedback", count: contacts.length },
   ];
 
   const sidebarItemsSystem = [
-    { id: "activity", label: "Activity Logs", icon: <Pulse className="w-5 h-5" /> },
-    { id: "admins", label: "Admin Users", icon: <UserGear className="w-5 h-5" /> },
+    { id: "activity", label: "Activity Logs" },
+    { id: "settings", label: "Settings" },
   ];
 
   const handleLogout = async () => {
@@ -1172,26 +1139,47 @@ const Admin = () => {
     if (st === "completed" || st === "delivered") {
       return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-green-50 text-[#16A34A] border border-green-100">Completed</span>;
     }
+    if (st === "delivery") {
+      return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-100">Dispatched</span>;
+    }
     if (st === "processing" || st === "paid") {
       return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-[#2563EB] border border-blue-100">Processing</span>;
     }
     if (st === "submitted") {
-      return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-[#F59E0B] border border-amber-100">Awaiting UTR</span>;
+      return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-[#D97706] border border-amber-100">Awaiting UTR</span>;
     }
-    if (st === "pending" || st === "pending_payment") {
+    if (st === "pending" || st === "pending_payment" || st === "created") {
       return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-zinc-100 text-zinc-600 border border-zinc-200">Pending</span>;
     }
-    return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-[#DC2626] border border-red-100">{status}</span>;
+    return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-[#DC2626] border border-red-100">{status || "Unknown"}</span>;
   };
+
+  const getPaymentBadge = (paymentStatus) => {
+    const ps = (paymentStatus || "pending").toLowerCase();
+    if (ps === "paid" || ps === "verified") {
+      return <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-green-50 text-[#16A34A] border border-green-100">{ps}</span>;
+    }
+    if (ps === "verification_pending" || ps === "submitted") {
+      return <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-50 text-[#D97706] border border-amber-100">Awaiting Check</span>;
+    }
+    if (ps === "failed" || ps === "rejected") {
+      return <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-50 text-[#DC2626] border border-red-100">{ps}</span>;
+    }
+    return <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-zinc-100 text-zinc-600 border border-zinc-200">{ps}</span>;
+  };
+
+  const adminDisplayName =
+    user?.user_metadata?.full_name ||
+    (user?.email ? user.email.split("@")[0] : "Admin");
 
   const renderSidebarContent = (isMobile = false) => (
     <div className="flex flex-col h-full justify-between select-none">
       <div className="flex-1 overflow-y-auto">
-        <div className="px-6 py-4 flex items-center justify-between border-b border-[#E5E5E5] mb-5 bg-zinc-50/50">
+        <div className="px-5 py-4 flex items-center justify-between border-b border-[#E5E5E5] mb-4 bg-zinc-50/50">
           <div className="flex items-center gap-2">
             <span className="font-black text-[#E10600] text-xl tracking-tighter">CG39</span>
             <span className="h-4 w-px bg-[#E5E5E5]" />
-            <span className="text-[10px] text-[#171717] font-bold uppercase tracking-wider">Console</span>
+            <span className="text-[10px] text-[#171717] font-bold uppercase tracking-wider">Admin</span>
           </div>
           {isMobile && (
             <button 
@@ -1204,9 +1192,9 @@ const Admin = () => {
           )}
         </div>
 
-        <div className="px-3 space-y-6 pb-6">
+        <div className="px-3 space-y-5 pb-6">
           <div>
-            <span className="px-4 text-[9px] font-black uppercase text-zinc-400 tracking-widest block mb-2">Store Management</span>
+            <span className="px-3 text-[9px] font-black uppercase text-zinc-400 tracking-widest block mb-2">Store Management</span>
             <nav className="space-y-0.5">
               {sidebarItemsStore.map(item => {
                 const isActive = activeTab === item.id;
@@ -1214,14 +1202,20 @@ const Admin = () => {
                   <button
                     key={item.id}
                     onClick={() => { setActiveTab(item.id); setShowMobileSidebar(false); }}
-                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition duration-150 relative ${
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition duration-150 relative ${
                       isActive
                         ? "bg-[#FEF2F2] text-[#E10600] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:bg-[#E10600] before:rounded-r"
-                        : "text-[#666666] hover:bg-[#F5F5F5] hover:text-[#171717]"
+                        : "text-[#555555] hover:bg-[#F5F5F5] hover:text-[#171717]"
                     }`}
                   >
-                    <span className={isActive ? "text-[#E10600]" : "text-zinc-400"}>{item.icon}</span>
-                    {item.label}
+                    <span>{item.label}</span>
+                    {item.badge > 0 ? (
+                      <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-[#E10600] text-white">
+                        {item.badge}
+                      </span>
+                    ) : item.count > 0 ? (
+                      <span className="text-[10px] font-bold text-zinc-400">{item.count}</span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -1229,7 +1223,7 @@ const Admin = () => {
           </div>
 
           <div>
-            <span className="px-4 text-[9px] font-black uppercase text-zinc-400 tracking-widest block mb-2">System</span>
+            <span className="px-3 text-[9px] font-black uppercase text-zinc-400 tracking-widest block mb-2">System</span>
             <nav className="space-y-0.5">
               {sidebarItemsSystem.map(item => {
                 const isActive = activeTab === item.id;
@@ -1237,14 +1231,13 @@ const Admin = () => {
                   <button
                     key={item.id}
                     onClick={() => { setActiveTab(item.id); setShowMobileSidebar(false); }}
-                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition duration-150 relative ${
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition duration-150 relative ${
                       isActive
                         ? "bg-[#FEF2F2] text-[#E10600] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:bg-[#E10600] before:rounded-r"
-                        : "text-[#666666] hover:bg-[#F5F5F5] hover:text-[#171717]"
+                        : "text-[#555555] hover:bg-[#F5F5F5] hover:text-[#171717]"
                     }`}
                   >
-                    <span className={isActive ? "text-[#E10600]" : "text-zinc-400"}>{item.icon}</span>
-                    {item.label}
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
@@ -1254,45 +1247,29 @@ const Admin = () => {
       </div>
 
       <div className="border-t border-[#E5E5E5] bg-zinc-50">
-        {/* ── Admin Profile ── */}
         <div className="px-4 py-3 flex items-center gap-2.5">
           <div className="h-8 w-8 rounded-full bg-[#E10600] text-white flex items-center justify-center font-black text-xs uppercase tracking-wider shrink-0">
             {user?.email?.slice(0, 2) || "AD"}
           </div>
           <div className="min-w-0 text-left">
-            <p className="text-xs font-black text-[#171717] truncate">Pandiyarajan</p>
-            <p className="text-[10px] text-[#666666] uppercase tracking-wider font-bold">Admin</p>
+            <p className="text-xs font-black text-[#171717] truncate">{adminDisplayName}</p>
+            <p className="text-[10px] text-[#666666] truncate">{user?.email || "Admin"}</p>
           </div>
         </div>
 
-        {/* ── Divider ── */}
         <div className="mx-4 border-t border-[#E5E5E5]" />
 
-        {/* ── Exit Console ── */}
-        <div className="px-3 pt-2">
+        <div className="p-3 flex gap-2">
           <button
             onClick={() => navigate('/')}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider text-[#555555] hover:bg-[#F5F5F5] hover:text-[#171717] transition duration-150 min-h-[44px]"
-            aria-label="Exit Admin Console and return to storefront"
-            title="Return to storefront without logging out"
+            className="flex-1 py-2 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 transition cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            Exit Console
+            Store
           </button>
-        </div>
-
-        {/* ── Divider ── */}
-        <div className="mx-4 border-t border-[#E5E5E5]" />
-
-        {/* ── Logout ── */}
-        <div className="px-3 pt-2 pb-3">
           <button
             onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider text-[#D00000] hover:bg-[#FFF1F1] transition duration-150 min-h-[44px]"
-            aria-label="Sign out of Admin Console"
-            title="Sign out"
+            className="flex-1 py-2 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider text-[#D00000] bg-red-50/60 border border-red-100 hover:bg-red-100 transition cursor-pointer"
           >
-            <SignOut className="w-4 h-4 shrink-0" />
             Logout
           </button>
         </div>
@@ -1322,20 +1299,24 @@ const Admin = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Order Notifications Bell */}
+          {/* Pending Orders Queue Popover */}
           <div className="relative">
             <button
               onClick={() => setShowNotifications(!showNotifications)}
-              className="p-2 hover:bg-zinc-100 rounded-lg text-zinc-600 hover:text-zinc-900 transition relative flex items-center justify-center cursor-pointer"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer border ${
+                pendingOrders.length > 0
+                  ? "bg-red-50 text-[#E10600] border-red-200 hover:bg-red-100"
+                  : "bg-white text-zinc-700 border-[#E5E5E5] hover:bg-zinc-50"
+              }`}
               title="Order Notifications"
               aria-label="Order Notifications"
             >
-              <Bell className="w-4.5 h-4.5" />
-              {pendingOrders.length > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] bg-[#E10600] text-white text-[10px] font-black rounded-full flex items-center justify-center px-1 shadow-xs animate-pulse">
-                  {pendingOrders.length}
-                </span>
-              )}
+              <span>Pending Orders</span>
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                pendingOrders.length > 0 ? "bg-[#E10600] text-white" : "bg-zinc-100 text-zinc-600"
+              }`}>
+                {pendingOrders.length}
+              </span>
             </button>
 
             {/* Notifications Popover Dropdown */}
@@ -1347,10 +1328,7 @@ const Admin = () => {
                 />
                 <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[66px] sm:top-full sm:mt-2 w-auto sm:w-96 max-w-[calc(100vw-24px)] bg-white border border-[#E5E5E5] rounded-2xl sm:rounded-xl shadow-2xl z-50 overflow-hidden animate-fade-in text-left">
                   <div className="p-3.5 bg-zinc-50 border-b border-[#E5E5E5] flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Bell className="w-4 h-4 text-[#E10600]" weight="bold" />
-                      <span className="text-xs font-black uppercase tracking-wider text-zinc-900">Order Notifications</span>
-                    </div>
+                    <span className="text-xs font-black uppercase tracking-wider text-zinc-900">Recent & Pending Orders</span>
                     <span className="text-[10px] font-black uppercase tracking-wider bg-red-100 text-[#E10600] px-2.5 py-0.5 rounded-full">
                       {pendingOrders.length} Pending
                     </span>
@@ -1368,7 +1346,7 @@ const Admin = () => {
                         const gameTitle = ord.order_items?.[0]?.games?.title || (ord.order_items?.length > 1 ? `${ord.order_items[0]?.games?.title} +${ord.order_items.length - 1} more` : "Game Product");
                         const statusLabel = ord.status === "submitted" 
                           ? "Awaiting UTR" 
-                          : ord.status === "pending_payment" 
+                          : (ord.status === "pending_payment" || ord.status === "created")
                           ? "Pending Payment" 
                           : ord.status === "processing"
                           ? "Processing"
@@ -1381,35 +1359,28 @@ const Admin = () => {
                               handleOpenOrderDrawer(ord);
                               setShowNotifications(false);
                             }}
-                            className={`p-3.5 hover:bg-zinc-50 transition cursor-pointer flex items-start gap-3 ${
+                            className={`p-3.5 hover:bg-zinc-50 transition cursor-pointer ${
                               isPending ? "bg-red-50/30" : ""
                             }`}
                           >
-                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                              isPending ? "bg-red-100 text-[#E10600]" : "bg-zinc-100 text-zinc-600"
-                            }`}>
-                              <Package className="w-4 h-4" />
+                            <div className="flex items-center justify-between gap-1 mb-0.5">
+                              <span className="text-[9px] font-black uppercase tracking-widest text-[#E10600]">
+                                {isPending ? "ACTION NEEDED" : "ORDER"}
+                              </span>
+                              <span className="text-[10px] font-mono font-bold text-zinc-500">
+                                #{ord.id.substring(0, 8).toUpperCase()}
+                              </span>
                             </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-1 mb-0.5">
-                                <span className="text-[9px] font-black uppercase tracking-widest text-[#E10600]">
-                                  {isPending ? "NEW ORDER" : "ORDER"}
-                                </span>
-                                <span className="text-[10px] font-mono font-bold text-zinc-500">
-                                  #{ord.id.substring(0, 8).toUpperCase()}
-                                </span>
-                              </div>
-                              <h4 className="text-xs font-bold text-zinc-900 truncate">{gameTitle}</h4>
-                              <p className="text-[11px] text-zinc-500 font-medium truncate">{customerName}</p>
-                              <div className="flex items-center justify-between text-[11px] font-bold mt-1.5 pt-1.5 border-t border-zinc-100">
-                                <span className="text-zinc-900 font-black">₹{ord.total_price}</span>
-                                <span className="text-[9px] uppercase font-bold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">
-                                  {statusLabel}
-                                </span>
-                                <span className="text-[10px] text-zinc-400 font-normal">
-                                  {timeAgo(ord.created_at)}
-                                </span>
-                              </div>
+                            <h4 className="text-xs font-bold text-zinc-900 truncate">{gameTitle}</h4>
+                            <p className="text-[11px] text-zinc-500 font-medium truncate">{customerName}</p>
+                            <div className="flex items-center justify-between text-[11px] font-bold mt-1.5 pt-1.5 border-t border-zinc-100">
+                              <span className="text-zinc-900 font-black">₹{ord.total_price}</span>
+                              <span className="text-[9px] uppercase font-bold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">
+                                {statusLabel}
+                              </span>
+                              <span className="text-[10px] text-zinc-400 font-normal">
+                                {timeAgo(ord.created_at)}
+                              </span>
                             </div>
                           </div>
                         );
@@ -1425,7 +1396,7 @@ const Admin = () => {
                       }}
                       className="w-full py-1.5 text-xs font-black uppercase tracking-wider text-[#E10600] hover:text-[#C80500] hover:underline"
                     >
-                      View All Orders →
+                      View All Orders
                     </button>
                   </div>
                 </div>
@@ -1434,18 +1405,14 @@ const Admin = () => {
           </div>
 
           <button
-            onClick={() => { refreshAllData(); toast.success("Registry records updated"); }}
-            className="p-2 hover:bg-zinc-100 rounded-lg text-zinc-500 hover:text-zinc-900 transition flex items-center justify-center"
-            title="Reload Stats"
+            onClick={() => { refreshAllData(); toast.success("Data refreshed"); }}
+            className="px-3 py-1.5 bg-white border border-[#E5E5E5] hover:bg-zinc-50 rounded-lg text-zinc-700 text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
+            title="Refresh Data"
             aria-label="Refresh Stats"
           >
-            <ArrowClockwise className="w-4 h-4" />
+            <ArrowClockwise className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Refresh</span>
           </button>
-          <div className="h-6 w-px bg-[#E5E5E5] mx-1" />
-          <div className="flex items-center gap-2 pl-1 select-none shrink-0" title="Live System Connect">
-            <div className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse" />
-            <span className="text-[9px] font-bold text-[#666666] uppercase tracking-wider hidden sm:inline-block">Live Connect</span>
-          </div>
         </div>
       </header>
 
@@ -1462,90 +1429,88 @@ const Admin = () => {
           {/* 1. DASHBOARD OVERVIEW */}
           {activeTab === "dashboard" && (
             <div className="space-y-6 animate-fade-in">
-              <div className="text-left select-none">
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Dashboard Overview</h1>
-                <p className="text-xs text-zinc-500 mt-1">Live metrics of your CG39 catalog performance.</p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left select-none">
+                <div>
+                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Store Overview</h1>
+                  <p className="text-xs text-zinc-500 mt-1">Live revenue, orders, customer-purchase rankings, and action items.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => { setActiveTab("products"); handleOpenAddGame(); }}
+                    className="bg-[#E10600] hover:bg-[#C80500] text-white px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition cursor-pointer"
+                  >
+                    + Add Game
+                  </button>
+                  <button
+                    onClick={() => { setActiveTab("sections"); setSectionTab("combos"); handleOpenAddGame({ is_bundle: true }); }}
+                    className="bg-white border border-[#E5E5E5] hover:bg-zinc-50 text-zinc-800 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer"
+                  >
+                    + Add Combo Pack
+                  </button>
+                </div>
               </div>
 
-              {/* LEVEL 3: KPI Metrics Cards Grid */}
+              {/* KPI Metrics Cards Grid (Clean typography, no icon clutter) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* REVENUE */}
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 flex items-center justify-between shadow-xs relative overflow-hidden">
-                  <div className="text-left">
-                    <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Total Revenue</span>
-                    {loadingStats ? (
-                      <div className="h-7 w-24 bg-zinc-100 rounded animate-pulse" />
-                    ) : (
-                      <h3 className="text-xl font-black text-zinc-950">₹{stats.revenue.toLocaleString()}</h3>
-                    )}
-                    <span className="text-[10px] text-[#16A34A] font-bold mt-1.5 block">Completed Orders</span>
-                  </div>
-                  <div className="w-11 h-11 rounded-lg bg-green-50 text-[#16A34A] flex items-center justify-center shrink-0 border border-green-100">
-                    <CurrencyInr className="w-5.5 h-5.5" />
-                  </div>
+                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs text-left">
+                  <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Total Revenue</span>
+                  {loadingStats ? (
+                    <div className="h-7 w-24 bg-zinc-100 rounded animate-pulse" />
+                  ) : (
+                    <h3 className="text-2xl font-black text-zinc-950">₹{stats.revenue.toLocaleString()}</h3>
+                  )}
+                  <span className="text-[11px] text-[#16A34A] font-bold mt-1.5 block">
+                    Avg Order: ₹{calculatedStats.avgOrderValue.toLocaleString()} ({calculatedStats.completedCount} paid)
+                  </span>
                 </div>
 
-                {/* ORDERS */}
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 flex items-center justify-between shadow-xs relative overflow-hidden">
-                  <div className="text-left">
-                    <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Total Orders</span>
-                    {loadingStats ? (
-                      <div className="h-7 w-16 bg-zinc-100 rounded animate-pulse" />
-                    ) : (
-                      <h3 className="text-xl font-black text-zinc-950">{stats.orders}</h3>
-                    )}
-                    <span className="text-[10px] text-blue-600 font-bold mt-1.5 block">{calculatedStats.processingCount} Processing</span>
-                  </div>
-                  <div className="w-11 h-11 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100">
-                    <Package className="w-5.5 h-5.5" />
-                  </div>
+                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs text-left">
+                  <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Total Orders</span>
+                  {loadingStats ? (
+                    <div className="h-7 w-16 bg-zinc-100 rounded animate-pulse" />
+                  ) : (
+                    <h3 className="text-2xl font-black text-zinc-950">{stats.orders}</h3>
+                  )}
+                  <span className="text-[11px] text-blue-600 font-bold mt-1.5 block">
+                    {calculatedStats.processingCount} Processing · {calculatedStats.awaitingVerificationCount} Awaiting UTR
+                  </span>
                 </div>
 
-                {/* CUSTOMERS */}
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 flex items-center justify-between shadow-xs relative overflow-hidden">
-                  <div className="text-left">
-                    <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Customers</span>
-                    {loadingStats ? (
-                      <div className="h-7 w-16 bg-zinc-100 rounded animate-pulse" />
-                    ) : (
-                      <h3 className="text-xl font-black text-zinc-950">{stats.users}</h3>
-                    )}
-                    <span className="text-[10px] text-zinc-500 font-bold mt-1.5 block">Registered Profiles</span>
-                  </div>
-                  <div className="w-11 h-11 rounded-lg bg-zinc-100 text-zinc-600 flex items-center justify-center shrink-0 border border-zinc-200">
-                    <Users className="w-5.5 h-5.5" />
-                  </div>
+                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs text-left">
+                  <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Customers</span>
+                  {loadingStats ? (
+                    <div className="h-7 w-16 bg-zinc-100 rounded animate-pulse" />
+                  ) : (
+                    <h3 className="text-2xl font-black text-zinc-950">{stats.users}</h3>
+                  )}
+                  <span className="text-[11px] text-zinc-500 font-bold mt-1.5 block">Registered Profiles</span>
                 </div>
 
-                {/* CATALOG SIZE */}
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 flex items-center justify-between shadow-xs relative overflow-hidden">
-                  <div className="text-left">
-                    <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Active Catalog</span>
-                    {loadingStats ? (
-                      <div className="h-7 w-16 bg-zinc-100 rounded animate-pulse" />
-                    ) : (
-                      <h3 className="text-xl font-black text-zinc-950">{stats.products}</h3>
-                    )}
-                    <span className="text-[10px] text-zinc-500 font-bold mt-1.5 block">Games Listed</span>
-                  </div>
-                  <div className="w-11 h-11 rounded-lg bg-red-50 text-[#E10600] flex items-center justify-center shrink-0 border border-red-100">
-                    <GameIcon className="w-5 h-5" />
-                  </div>
+                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs text-left">
+                  <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Active Catalog</span>
+                  {loadingGames ? (
+                    <div className="h-7 w-16 bg-zinc-100 rounded animate-pulse" />
+                  ) : (
+                    <h3 className="text-2xl font-black text-zinc-950">{catalogGames.length}</h3>
+                  )}
+                  <span className="text-[11px] text-zinc-500 font-bold mt-1.5 block">
+                    {lowStockGames.length > 0 ? `${lowStockGames.length} Out of Stock` : "All games in stock"}
+                  </span>
                 </div>
               </div>
 
-              {/* LEVEL 1 & 2: Main Layout Split */}
+              {/* Main Layout Split */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 
                 {/* COLUMN 1 */}
                 <div className="lg:col-span-2 space-y-6">
                   
-                  {/* 5. Recent Orders Box */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 md:p-6 shadow-xs flex flex-col">
+                  {/* Recent Orders Box */}
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 md:p-6 shadow-xs flex flex-col">
                     <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#E5E5E5] select-none">
                       <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Recent Orders</h3>
-                      <button onClick={() => setActiveTab("orders")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline flex items-center gap-1">
-                        View Log <CaretRight className="w-3 h-3" />
+                      <button onClick={() => setActiveTab("orders")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline cursor-pointer">
+                        View All
                       </button>
                     </div>
                     
@@ -1559,22 +1524,23 @@ const Admin = () => {
                       <div className="py-8 text-center text-zinc-400 text-xs">No orders registered yet.</div>
                     ) : (
                       <div className="min-w-full">
-                        {/* Desktop/Tablet Table */}
                         <div className="hidden sm:block overflow-x-auto">
                           <table className="min-w-full divide-y divide-zinc-100 text-left text-xs">
                             <thead>
                               <tr className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider bg-zinc-50/50">
                                 <th className="py-2.5 px-4">Order ID</th>
                                 <th className="py-2.5 px-4">Customer</th>
+                                <th className="py-2.5 px-4">UTR</th>
                                 <th className="py-2.5 px-4">Amount</th>
                                 <th className="py-2.5 px-4">Status</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-zinc-100">
                               {recentOrders.map(o => (
-                                <tr key={o.id} className="hover:bg-zinc-50/60 transition duration-150">
+                                <tr key={o.id} onClick={() => handleOpenOrderDrawer(o)} className="hover:bg-zinc-50 transition duration-150 cursor-pointer">
                                   <td className="py-3 px-4 font-mono text-[10px] text-zinc-500 font-medium">#{o.id.slice(0, 8)}</td>
                                   <td className="py-3 px-4 font-bold text-zinc-800">{o.billing_name || o.profiles?.full_name || "Verified Customer"}</td>
+                                  <td className="py-3 px-4 font-mono text-[10px] text-zinc-500">{o.transaction_id || "--"}</td>
                                   <td className="py-3 px-4 font-black text-zinc-900">₹{o.total_price}</td>
                                   <td className="py-3 px-4">{getStatusBadge(o.status)}</td>
                                 </tr>
@@ -1583,23 +1549,19 @@ const Admin = () => {
                           </table>
                         </div>
 
-                        {/* Mobile Separate Cards */}
                         <div className="flex flex-col gap-2.5 sm:hidden">
                           {recentOrders.map(o => (
-                            <div key={o.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3.5 space-y-2 text-xs text-left shadow-2xs">
+                            <div key={o.id} onClick={() => handleOpenOrderDrawer(o)} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3.5 space-y-2 text-xs text-left cursor-pointer">
                               <div className="flex justify-between items-center">
                                 <span className="font-mono text-[10px] text-zinc-500 font-bold">#{o.id.slice(0, 8).toUpperCase()}</span>
                                 {getStatusBadge(o.status)}
                               </div>
                               <div className="flex justify-between items-end pt-1">
                                 <div className="min-w-0 pr-2">
-                                  <span className="text-[9px] text-zinc-400 font-bold uppercase block">Customer</span>
                                   <span className="font-bold text-zinc-800 block truncate">{o.billing_name || o.profiles?.full_name || "Verified Customer"}</span>
+                                  <span className="font-mono text-[10px] text-zinc-400 block">UTR: {o.transaction_id || "--"}</span>
                                 </div>
-                                <div className="text-right shrink-0">
-                                  <span className="text-[9px] text-zinc-400 font-bold uppercase block">Amount</span>
-                                  <span className="font-black text-zinc-950 text-sm block">₹{o.total_price}</span>
-                                </div>
+                                <span className="font-black text-zinc-950 text-sm shrink-0">₹{o.total_price}</span>
                               </div>
                             </div>
                           ))}
@@ -1608,70 +1570,31 @@ const Admin = () => {
                     )}
                   </div>
 
-                  {/* 6. Recent Payments Box */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 md:p-6 shadow-xs flex flex-col">
+                  {/* Best-Selling Games (Based on Customer Purchases) */}
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 md:p-6 shadow-xs flex flex-col">
                     <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#E5E5E5] select-none">
-                      <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Recent Payments</h3>
-                      <button onClick={() => setActiveTab("payments")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline flex items-center gap-1">
-                        View Registries <CaretRight className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    {loadingOrders ? (
-                      <div className="space-y-3 my-2">
-                        <div className="h-10 bg-zinc-100 rounded-lg animate-pulse" />
-                      </div>
-                    ) : verifiedPayments.length === 0 ? (
-                      <div className="py-8 text-center text-zinc-400 text-xs">No transactions registered yet.</div>
-                    ) : (
-                      <div className="flex flex-col gap-2.5">
-                        {verifiedPayments.slice(0, 5).map(pay => (
-                          <div key={pay.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3.5 space-y-2 text-xs text-left shadow-2xs">
-                            <div className="flex justify-between items-center">
-                              <span className="font-mono text-[9px] text-zinc-400 font-bold">#{pay.id.slice(0, 8).toUpperCase()}</span>
-                              <span className={`inline-block text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                                pay.payment_status === "paid" ? "bg-green-50 text-green-600 border border-green-100" : "bg-amber-50 text-amber-600 border border-amber-100"
-                              }`}>
-                                {pay.payment_status || "pending"}
-                              </span>
-                            </div>
-                            <div className="flex justify-between items-end pt-0.5">
-                              <div className="min-w-0 pr-2">
-                                <span className="font-bold text-zinc-850 block truncate">{pay.billing_name || pay.profiles?.full_name || "Verified Customer"}</span>
-                                <span className="font-mono text-[10px] text-zinc-500 block mt-0.5 truncate">UTR: {pay.transaction_id || "--"}</span>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <span className="font-black text-zinc-950 text-sm block">₹{pay.total_price}</span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 9. Best-Selling Games Box */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 md:p-6 shadow-xs flex flex-col">
-                    <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#E5E5E5] select-none">
-                      <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Best-Selling Games</h3>
-                      <button onClick={() => setActiveTab("analytics")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline flex items-center gap-1">
-                        View Analytics <CaretRight className="w-3 h-3" />
+                      <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Best-Selling Games (Customer Purchases)</h3>
+                      <button
+                        onClick={() => { setActiveTab("sections"); setSectionTab("bestselling"); }}
+                        className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline cursor-pointer"
+                      >
+                        Manage Home Sections
                       </button>
                     </div>
 
                     {bestSellingGames.length === 0 ? (
-                      <div className="py-8 text-center text-zinc-400 text-xs">No sales recorded yet.</div>
+                      <div className="py-8 text-center text-zinc-400 text-xs">No confirmed customer purchases recorded yet.</div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {bestSellingGames.slice(0, 4).map((item, idx) => (
-                          <div key={idx} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3 flex items-center gap-3 shadow-2xs">
-                            <div className="w-7 h-7 rounded-lg bg-red-50 text-[#E10600] font-black text-xs flex items-center justify-center shrink-0 border border-red-100/50">
+                        {bestSellingGames.slice(0, 6).map((item, idx) => (
+                          <div key={item.id || idx} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3 flex items-center gap-3">
+                            <div className="w-7 h-7 rounded-lg bg-red-50 text-[#E10600] font-black text-xs flex items-center justify-center shrink-0 border border-red-100">
                               #{idx + 1}
                             </div>
                             <div className="min-w-0 text-left">
                               <h4 className="font-bold text-zinc-900 text-xs truncate">{item.title}</h4>
-                              <span className="text-[9px] text-zinc-500 font-semibold mt-0.5 block">
-                                {item.count} sold • ₹{item.revenue}
+                              <span className="text-[10px] text-zinc-500 font-semibold mt-0.5 block">
+                                {item.count} purchased · ₹{item.revenue.toLocaleString()}
                               </span>
                             </div>
                           </div>
@@ -1685,12 +1608,12 @@ const Admin = () => {
                 {/* COLUMN 2 */}
                 <div className="space-y-6">
                   
-                  {/* 7. Pending Reviews Box */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 md:p-6 shadow-xs flex flex-col">
+                  {/* Pending Reviews Box */}
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 md:p-6 shadow-xs flex flex-col">
                     <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#E5E5E5] select-none">
                       <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Pending Reviews</h3>
-                      <button onClick={() => setActiveTab("reviews")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline flex items-center gap-1">
-                        Moderate <CaretRight className="w-3 h-3" />
+                      <button onClick={() => setActiveTab("reviews")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline cursor-pointer">
+                        Moderate
                       </button>
                     </div>
 
@@ -1703,10 +1626,10 @@ const Admin = () => {
                     ) : (
                       <div className="flex flex-col gap-2.5">
                         {reviews.filter(r => r.status === "pending").slice(0, 4).map(rev => (
-                          <div key={rev.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3 text-xs text-left shadow-2xs">
+                          <div key={rev.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3 text-xs text-left">
                             <div className="flex justify-between items-center">
                               <span className="font-bold text-zinc-800 truncate pr-2">{rev.profiles?.full_name || "Verified Customer"}</span>
-                              <span className="text-amber-500 font-black text-[10px] shrink-0">★ {rev.rating}</span>
+                              <span className="text-amber-500 font-black text-[10px] shrink-0">{rev.rating} / 5</span>
                             </div>
                             <p className="text-zinc-500 line-clamp-1 mt-1 font-medium italic">"{rev.comment}"</p>
                           </div>
@@ -1715,12 +1638,12 @@ const Admin = () => {
                     )}
                   </div>
 
-                  {/* 8. Support Inquiries Box */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 md:p-6 shadow-xs flex flex-col">
+                  {/* Support & Feedback Box */}
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 md:p-6 shadow-xs flex flex-col">
                     <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#E5E5E5] select-none">
-                      <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Support Inquiries</h3>
-                      <button onClick={() => setActiveTab("support")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline flex items-center gap-1">
-                        View Support <CaretRight className="w-3 h-3" />
+                      <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Support & Feedback</h3>
+                      <button onClick={() => setActiveTab("support")} className="text-[10px] font-bold uppercase tracking-wider text-[#E10600] hover:underline cursor-pointer">
+                        View All
                       </button>
                     </div>
 
@@ -1733,7 +1656,7 @@ const Admin = () => {
                     ) : (
                       <div className="flex flex-col gap-2.5">
                         {contacts.slice(0, 4).map(con => (
-                          <div key={con.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3 text-xs text-left shadow-2xs">
+                          <div key={con.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-3 text-xs text-left">
                             <div className="flex justify-between items-center">
                               <span className="font-bold text-zinc-800 truncate pr-2">{con.name}</span>
                               <span className="text-[9px] text-zinc-400 font-medium shrink-0">{new Date(con.created_at).toLocaleDateString()}</span>
@@ -1746,7 +1669,7 @@ const Admin = () => {
                   </div>
 
                   {/* Inventory Warnings & New Customers */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 md:p-6 shadow-xs flex flex-col justify-between">
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 md:p-6 shadow-xs flex flex-col justify-between">
                     <div>
                       <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#E5E5E5] select-none">
                         <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800">Inventory Warnings</h3>
@@ -1760,11 +1683,11 @@ const Admin = () => {
                       ) : (
                         <div className="space-y-2 max-h-[180px] overflow-y-auto pr-1">
                           {lowStockGames.slice(0, 3).map(game => (
-                            <div key={game.id} className="flex items-center gap-3 p-2.5 bg-red-50/50 border border-red-100 rounded-xl text-left shadow-2xs">
+                            <div key={game.id} onClick={() => handleEditGame(game)} className="flex items-center gap-3 p-2.5 bg-red-50/50 border border-red-100 rounded-xl text-left cursor-pointer hover:bg-red-50">
                               <img src={game.image_url} alt="" className="w-10 h-7 object-cover rounded-lg bg-zinc-100 shrink-0" />
                               <div className="min-w-0">
                                 <p className="text-xs font-bold text-zinc-800 truncate">{game.title}</p>
-                                <span className="text-[9px] font-black uppercase text-red-500 tracking-wider">Out of Stock</span>
+                                <span className="text-[9px] font-black uppercase text-red-500 tracking-wider">Out of Stock · Click to edit</span>
                               </div>
                             </div>
                           ))}
@@ -1773,7 +1696,7 @@ const Admin = () => {
                     </div>
 
                     <div className="mt-6 pt-4 border-t border-[#E5E5E5]">
-                      <h4 className="text-[10px] font-black uppercase text-zinc-400 tracking-wider mb-3 text-left">New Customers</h4>
+                      <h4 className="text-[10px] font-black uppercase text-zinc-400 tracking-wider mb-3 text-left">New Users</h4>
                       {loadingUsers ? (
                         <div className="h-10 bg-zinc-100 rounded-lg animate-pulse" />
                       ) : recentCustomers.length === 0 ? (
@@ -1781,17 +1704,12 @@ const Admin = () => {
                       ) : (
                         <div className="flex flex-col gap-2">
                           {recentCustomers.slice(0, 3).map(cust => (
-                            <div key={cust.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-2.5 flex items-center justify-between min-w-0 shadow-2xs">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-7 h-7 rounded-full bg-zinc-200/80 text-zinc-700 flex items-center justify-center font-bold text-[10px] shrink-0 uppercase">
-                                  {cust.full_name?.slice(0, 2).toUpperCase() || "VC"}
-                                </div>
-                                <div className="min-w-0 text-left">
-                                  <p className="text-xs font-bold text-zinc-800 truncate">{cust.full_name || "Verified Customer"}</p>
-                                  <p className="text-[10px] text-zinc-400 truncate">{cust.email}</p>
-                                </div>
+                            <div key={cust.id} className="bg-zinc-50/70 border border-zinc-200/80 rounded-xl p-2.5 flex items-center justify-between min-w-0">
+                              <div className="min-w-0 text-left pr-2">
+                                <p className="text-xs font-bold text-zinc-800 truncate">{cust.full_name || "Verified Customer"}</p>
+                                <p className="text-[10px] text-zinc-400 truncate">{cust.email}</p>
                               </div>
-                              <span className="text-[9px] text-zinc-400 font-bold shrink-0">{cust.created_at ? new Date(cust.created_at).toLocaleDateString() : "Not specified"}</span>
+                              <span className="text-[9px] text-zinc-400 font-bold shrink-0">{cust.created_at ? new Date(cust.created_at).toLocaleDateString() : "N/A"}</span>
                             </div>
                           ))}
                         </div>
@@ -1810,8 +1728,8 @@ const Admin = () => {
             <div className="space-y-6 animate-fade-in text-left">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
                 <div>
-                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Order Logs</h1>
-                  <p className="text-xs text-zinc-500 mt-1">Manage payment validation and digital coordinate delivery.</p>
+                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Orders & Payments</h1>
+                  <p className="text-xs text-zinc-500 mt-1">Verify customer UTR payments and dispatch digital game delivery.</p>
                 </div>
               </div>
 
@@ -1835,11 +1753,11 @@ const Admin = () => {
                     className="px-3.5 py-2 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-xl text-xs font-bold uppercase tracking-wider bg-[#F7F7F8]"
                   >
                     <option value="ALL">All Statuses</option>
-                    <option value="PENDING_PAYMENT">Pending UTR</option>
-                    <option value="SUBMITTED">Submitted UTR</option>
-                    <option value="PAID">Paid Only</option>
+                    <option value="PENDING_PAYMENT">Pending Payment</option>
+                    <option value="SUBMITTED">Awaiting UTR Check</option>
+                    <option value="PAID">Verified / Paid</option>
                     <option value="PROCESSING">Processing</option>
-                    <option value="DELIVERED">Completed</option>
+                    <option value="DELIVERED">Dispatched / Completed</option>
                     <option value="CANCELLED">Cancelled</option>
                   </select>
                 </div>
@@ -1876,47 +1794,58 @@ const Admin = () => {
                       <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                         <thead>
                           <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                            <th className="py-3.5 px-6">ID</th>
-                            <th className="py-3.5 px-6">Date</th>
-                            <th className="py-3.5 px-6">Customer</th>
-                            <th className="py-3.5 px-6">Price</th>
-                            <th className="py-3.5 px-6">Payment Status</th>
-                            <th className="py-3.5 px-6">Order Status</th>
-                            <th className="py-3.5 px-6 text-center">Action</th>
+                            <th className="py-3.5 px-5">Order ID</th>
+                            <th className="py-3.5 px-5">Date</th>
+                            <th className="py-3.5 px-5">Customer</th>
+                            <th className="py-3.5 px-5">UTR / Ref</th>
+                            <th className="py-3.5 px-5">Price</th>
+                            <th className="py-3.5 px-5">Payment</th>
+                            <th className="py-3.5 px-5">Status</th>
+                            <th className="py-3.5 px-5 text-center">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-100">
                           {filteredOrders.map(ord => (
                             <tr key={ord.id} className="hover:bg-zinc-50/50 transition duration-150">
-                              <td className="py-4 px-6 font-mono text-[10px] text-zinc-500 font-bold">#{ord.id.slice(0, 8)}</td>
-                              <td className="py-4 px-6 text-zinc-500 font-medium">
+                              <td className="py-4 px-5 font-mono text-[10px] text-zinc-500 font-bold">#{ord.id.slice(0, 8)}</td>
+                              <td className="py-4 px-5 text-zinc-500 font-medium whitespace-nowrap">
                                 {new Date(ord.created_at).toLocaleDateString("en-IN", {
                                   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
                                 })}
                               </td>
-                              <td className="py-4 px-6">
-                                <p className="font-bold text-zinc-800">{ord.billing_name || ord.profiles?.full_name}</p>
+                              <td className="py-4 px-5">
+                                <p className="font-bold text-zinc-800">{ord.billing_name || ord.profiles?.full_name || "Customer"}</p>
                                 <p className="text-[10px] text-zinc-400 font-medium">{ord.billing_email || ord.profiles?.email}</p>
                               </td>
-                              <td className="py-4 px-6 font-black text-zinc-900 text-sm">₹{ord.total_price}</td>
-                              <td className="py-4 px-6">
-                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                                  ord.payment_status === "paid" 
-                                    ? "bg-green-50 text-[#16A34A] border border-green-100" 
-                                    : ord.payment_status === "failed" 
-                                    ? "bg-red-50 text-[#DC2626] border border-red-100" 
-                                    : "bg-zinc-100 text-zinc-600 border border-zinc-200"
-                                }`}>
-                                  {ord.payment_status || "pending"}
-                                </span>
+                              <td className="py-4 px-5 font-mono text-[11px] text-zinc-700 font-semibold">
+                                {ord.transaction_id ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{ord.transaction_id}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(ord.transaction_id);
+                                        toast.success("UTR copied");
+                                      }}
+                                      className="p-1 hover:bg-zinc-100 rounded text-zinc-400 hover:text-zinc-700 transition cursor-pointer"
+                                      title="Copy UTR"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-zinc-300">--</span>
+                                )}
                               </td>
-                              <td className="py-4 px-6">{getStatusBadge(ord.status)}</td>
-                              <td className="py-4 px-6 text-center">
+                              <td className="py-4 px-5 font-black text-zinc-900 text-sm">₹{ord.total_price}</td>
+                              <td className="py-4 px-5">{getPaymentBadge(ord.payment_status)}</td>
+                              <td className="py-4 px-5">{getStatusBadge(ord.status)}</td>
+                              <td className="py-4 px-5 text-center">
                                 <button 
                                   onClick={() => handleOpenOrderDrawer(ord)}
-                                  className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 hover:text-zinc-900 rounded-lg text-[10px] font-bold uppercase tracking-wider transition inline-flex items-center gap-1 cursor-pointer"
+                                  className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 hover:text-zinc-900 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
                                 >
-                                  <Eye className="w-3.5 h-3.5" /> Details
+                                  Manage
                                 </button>
                               </td>
                             </tr>
@@ -1938,15 +1867,7 @@ const Admin = () => {
                         <div key={ord.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs text-xs text-left space-y-3.5">
                           <div className="flex justify-between items-center border-b border-zinc-100 pb-2.5">
                             <span className="font-mono text-[10px] text-zinc-500 font-bold">ORDER #{ord.id.substring(0, 8).toUpperCase()}</span>
-                            <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                              ord.payment_status === "paid" 
-                                ? "bg-green-50 text-[#16A34A] border border-green-100" 
-                                : ord.payment_status === "failed" 
-                                ? "bg-red-50 text-[#DC2626] border border-red-100" 
-                                : "bg-zinc-100 text-zinc-600 border border-zinc-200"
-                            }`}>
-                              {ord.payment_status?.toUpperCase() || "PENDING"}
-                            </span>
+                            {getPaymentBadge(ord.payment_status)}
                           </div>
                           
                           <div className="space-y-2.5">
@@ -1961,6 +1882,19 @@ const Admin = () => {
                               <span className="font-bold text-zinc-950 block break-words">{gamesList}</span>
                             </div>
 
+                            {ord.transaction_id && (
+                              <div className="flex items-center justify-between bg-zinc-50 border border-zinc-100 rounded-xl px-3 py-2 font-mono text-[11px]">
+                                <span className="text-zinc-700 truncate">UTR: {ord.transaction_id}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => { navigator.clipboard.writeText(ord.transaction_id); toast.success("UTR copied"); }}
+                                  className="text-zinc-500 hover:text-zinc-900 ml-2"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+
                             <div className="grid grid-cols-2 gap-3 bg-zinc-50 border border-zinc-100 rounded-xl p-3">
                               <div>
                                 <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">TOTAL</span>
@@ -1974,15 +1908,12 @@ const Admin = () => {
                           </div>
                           
                           <div className="border-t border-zinc-100 pt-3 flex items-center justify-between">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[9px] font-bold uppercase text-zinc-400">Status:</span>
-                              {getStatusBadge(ord.status)}
-                            </div>
+                            {getStatusBadge(ord.status)}
                             <button 
                               onClick={() => handleOpenOrderDrawer(ord)}
-                              className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold uppercase text-[10px] tracking-wider rounded-lg flex items-center gap-1 cursor-pointer transition"
+                              className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold uppercase text-[10px] tracking-wider rounded-lg cursor-pointer transition"
                             >
-                              <Eye className="w-3.5 h-3.5" /> View Order
+                              Manage Order
                             </button>
                           </div>
                         </div>
@@ -2006,25 +1937,24 @@ const Admin = () => {
                       {filteredGames.length} {filteredGames.length === 1 ? "Game" : "Games"}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-500 mt-1">Manage game parameters, pricing, platform accounts, and stock status.</p>
+                  <p className="text-xs text-zinc-500 mt-1">Add, edit, price, and manage stock for all games across unlocked and locked platforms.</p>
                 </div>
                 <button
                   onClick={() => handleOpenAddGame()}
-                  className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all hover:shadow-md flex items-center justify-center gap-1.5 shadow-sm cursor-pointer min-h-[42px]"
+                  className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all hover:shadow-md shadow-sm cursor-pointer min-h-[42px]"
                 >
-                  <Plus className="w-4 h-4" weight="bold" /> Add Game
+                  + Add Game
                 </button>
               </div>
 
               {/* Platform Categories Pill Bar */}
               <div className="space-y-2 select-none">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider">Platform Categories</span>
-                  <span className="text-[10px] font-bold text-zinc-500">{platforms.length} Platforms Configured</span>
+                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider">Platforms</span>
+                  <span className="text-[10px] font-bold text-zinc-500">{platforms.length} Platforms Registered</span>
                 </div>
                 
                 <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
-                  {/* All Platforms Chip */}
                   <button
                     type="button"
                     onClick={() => setGamePlatformFilter("ALL")}
@@ -2034,15 +1964,14 @@ const Admin = () => {
                         : "bg-white border border-[#E5E5E5] text-zinc-900 hover:bg-zinc-50 hover:border-zinc-300"
                     }`}
                   >
-                    <span className={gamePlatformFilter === "ALL" ? "text-white font-bold" : "text-zinc-900 font-bold"}>All Platforms</span>
+                    <span>All Platforms</span>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                       gamePlatformFilter === "ALL" ? "bg-white/25 text-white" : "bg-zinc-100 text-zinc-700"
                     }`}>
-                      {games.length}
+                      {catalogGames.length}
                     </span>
                   </button>
 
-                  {/* Platform Specific Chips */}
                   {platforms.map(plat => {
                     const isSelected = gamePlatformFilter === plat.id || gamePlatformFilter === plat.name;
                     const count = platformProductCounts[plat.id] || 0;
@@ -2059,8 +1988,7 @@ const Admin = () => {
                             : "bg-white border border-[#E5E5E5] text-zinc-900 hover:bg-zinc-50 hover:border-zinc-300"
                         }`}
                       >
-                        <PlatformIcon platform={plat.name} size={16} className={isSelected ? "text-white" : "text-zinc-700"} />
-                        <span className={isSelected ? "text-white font-bold" : "text-zinc-900 font-bold"}>{plat.name}</span>
+                        <span>{plat.name}</span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                           isSelected ? "bg-white/25 text-white" : "bg-zinc-100 text-zinc-700"
                         }`}>
@@ -2070,7 +1998,7 @@ const Admin = () => {
                           <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded ${
                             isSelected ? "bg-black/30 text-white" : "bg-red-50 text-[#E10600] border border-red-100"
                           }`}>
-                            🔒 Locked
+                            Locked
                           </span>
                         )}
                       </button>
@@ -2082,7 +2010,6 @@ const Admin = () => {
               {/* Filters Bar */}
               <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center gap-3.5 justify-between select-none shadow-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-3">
-                  {/* Search input */}
                   <div className="relative sm:col-span-2 lg:col-span-1">
                     <MagnifyingGlass className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
                     <input 
@@ -2102,13 +2029,12 @@ const Admin = () => {
                     )}
                   </div>
 
-                  {/* Platform Dropdown Filter */}
                   <select
                     value={gamePlatformFilter}
                     onChange={(e) => setGamePlatformFilter(e.target.value)}
                     className="px-3.5 py-2.5 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-xl text-xs font-bold uppercase tracking-wider bg-[#F7F7F8]"
                   >
-                    <option value="ALL">All Platforms ({games.length})</option>
+                    <option value="ALL">All Platforms ({catalogGames.length})</option>
                     {platforms.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({platformProductCounts[p.id] || 0}){p.is_locked ? " [LOCKED]" : ""}
@@ -2116,19 +2042,17 @@ const Admin = () => {
                     ))}
                   </select>
 
-                  {/* Genre Filter */}
                   <select
                     value={gameCategoryFilter}
                     onChange={(e) => setGameCategoryFilter(e.target.value)}
                     className="px-3.5 py-2.5 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-xl text-xs font-bold uppercase tracking-wider bg-[#F7F7F8]"
                   >
                     <option value="ALL">All Genres</option>
-                    {categories.map(c => (
+                    {regularCategories.map(c => (
                       <option key={c.id} value={c.id.toString()}>{c.name}</option>
                     ))}
                   </select>
 
-                  {/* Stock Status Filter */}
                   <select
                     value={gameStockFilter}
                     onChange={(e) => setGameStockFilter(e.target.value)}
@@ -2140,7 +2064,6 @@ const Admin = () => {
                   </select>
                 </div>
 
-                {/* Sort Dropdown */}
                 <div className="flex items-center gap-2 justify-between sm:justify-start pt-2 lg:pt-0 border-t lg:border-t-0 border-zinc-100">
                   <span className="text-[10px] font-black uppercase text-zinc-400 tracking-wider shrink-0">Sort:</span>
                   <select
@@ -2149,11 +2072,12 @@ const Admin = () => {
                     className="w-full sm:w-auto px-3.5 py-2.5 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-xl text-xs font-bold uppercase tracking-wider bg-[#F7F7F8]"
                   >
                     <option value="newest">Newest First</option>
+                    <option value="most_purchased">Most Purchased</option>
                     <option value="oldest">Oldest First</option>
                     <option value="price_asc">Price: Low to High</option>
                     <option value="price_desc">Price: High to Low</option>
                     <option value="title_asc">Title: A to Z</option>
-                    <option value="priority">Priority / Display Order</option>
+                    <option value="priority">Display Priority</option>
                   </select>
                 </div>
               </div>
@@ -2161,9 +2085,9 @@ const Admin = () => {
               {/* Total Games Count Bar */}
               <div className="flex items-center justify-between text-xs font-bold text-zinc-500 px-0.5 select-none">
                 <span>TOTAL GAMES: <strong className="text-zinc-900 font-black">{filteredGames.length}</strong></span>
-                {filteredGames.length !== games.length && (
+                {filteredGames.length !== catalogGames.length && (
                   <span className="text-[11px] text-zinc-400">
-                    Filtered from {games.length} total products
+                    Filtered from {catalogGames.length} total games
                   </span>
                 )}
               </div>
@@ -2198,13 +2122,13 @@ const Admin = () => {
                     <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                       <thead>
                         <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                          <th className="py-3.5 px-6">Image</th>
-                          <th className="py-3.5 px-6">Game & Platform</th>
-                          <th className="py-3.5 px-6">Genre</th>
-                          <th className="py-3.5 px-6">Price</th>
-                          <th className="py-3.5 px-6">Steam Price</th>
-                          <th className="py-3.5 px-6">Stock Status</th>
-                          <th className="py-3.5 px-6 text-center">Actions</th>
+                          <th className="py-3.5 px-5">Image</th>
+                          <th className="py-3.5 px-5">Game & Platform</th>
+                          <th className="py-3.5 px-5">Genre</th>
+                          <th className="py-3.5 px-5">Price</th>
+                          <th className="py-3.5 px-5">Purchases</th>
+                          <th className="py-3.5 px-5">Stock</th>
+                          <th className="py-3.5 px-5 text-center">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-100">
@@ -2214,10 +2138,11 @@ const Admin = () => {
                             : 0;
                           const platName = game.platforms?.name || game.platform || "Steam";
                           const isPlatformLocked = game.platforms?.is_locked;
+                          const salesCount = Number(game.sales_count) || 0;
 
                           return (
                             <tr key={game.id} className="hover:bg-zinc-50/70 transition duration-150">
-                              <td className="py-4 px-6 shrink-0 select-none">
+                              <td className="py-4 px-5 shrink-0 select-none">
                                 <img 
                                   src={game.image_url || "/placeholder.jpg"} 
                                   alt={game.title} 
@@ -2228,36 +2153,45 @@ const Admin = () => {
                                   className="w-12 h-9 object-cover rounded-lg bg-zinc-100 border border-zinc-200/60 shadow-2xs" 
                                 />
                               </td>
-                              <td className="py-4 px-6">
-                                <span className="font-bold text-zinc-900 text-sm block">{game.title}</span>
+                              <td className="py-4 px-5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-zinc-900 text-sm">{game.title}</span>
+                                  {game.is_new && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100 text-[9px] font-black uppercase">Latest</span>
+                                  )}
+                                  {game.is_bundle && (
+                                    <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 text-[9px] font-black uppercase">Combo</span>
+                                  )}
+                                </div>
                                 <div className="flex items-center gap-2 mt-1 select-none flex-wrap">
-                                  <PlatformBadge platform={platName} showName={true} className="scale-85 origin-left" />
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-600">{platName}</span>
                                   <span className="text-zinc-300">•</span>
                                   <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                                     {game.platforms?.account_type_label || getPlatformAccountType(platName)}
                                   </span>
                                   <span className="text-zinc-300">•</span>
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400">Order: {game.display_order ?? 0}</span>
+                                  <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400">Priority: {game.display_order ?? 0}</span>
                                   {isPlatformLocked && (
                                     <span className="px-1.5 py-0.5 rounded bg-red-50 text-[#E10600] border border-red-100 font-black text-[8px] uppercase tracking-wider">
-                                      🔒 Locked Platform
+                                      Locked Platform
                                     </span>
                                   )}
                                 </div>
                               </td>
-                              <td className="py-4 px-6 text-zinc-600 font-bold uppercase tracking-wider text-[10px]">
+                              <td className="py-4 px-5 text-zinc-600 font-bold uppercase tracking-wider text-[10px]">
                                 {game.categories?.name || "Uncategorized"}
                               </td>
-                              <td className="py-4 px-6 font-black text-zinc-900 text-sm">₹{game.price}</td>
-                              <td className="py-4 px-6 text-zinc-400">
-                                {game.steam_price ? (
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="line-through">₹{game.steam_price}</span>
-                                    {disc > 0 && <span className="text-[#E10600] font-bold text-[10px]">-{disc}%</span>}
-                                  </div>
-                                ) : "--"}
+                              <td className="py-4 px-5">
+                                <span className="font-black text-zinc-900 text-sm block">₹{game.price}</span>
+                                {game.steam_price > game.price && (
+                                  <span className="text-[10px] text-zinc-400 line-through">₹{game.steam_price}</span>
+                                )}
+                                {disc > 0 && <span className="ml-1 text-[#E10600] font-bold text-[10px]">-{disc}%</span>}
                               </td>
-                              <td className="py-4 px-6">
+                              <td className="py-4 px-5 font-bold text-zinc-800">
+                                {salesCount} sold
+                              </td>
+                              <td className="py-4 px-5">
                                 <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
                                   game.in_stock !== false 
                                     ? "bg-green-50 text-[#16A34A] border border-green-100" 
@@ -2266,31 +2200,25 @@ const Admin = () => {
                                   {game.in_stock !== false ? "In Stock" : "Out of Stock"}
                                 </span>
                               </td>
-                              <td className="py-4 px-6 text-center">
+                              <td className="py-4 px-5 text-center">
                                 <div className="flex justify-center items-center gap-1.5">
                                   <button 
-                                    onClick={() => { const w = window.open(`/game/${game.id}`, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }}
-                                    className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-white cursor-pointer"
-                                    title="View Product"
-                                    aria-label="View game"
+                                    onClick={() => { const w = window.open(`/games/${game.id}`, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }}
+                                    className="px-2.5 py-1.5 hover:bg-zinc-100 text-zinc-700 rounded-lg transition border border-zinc-200 bg-white text-[10px] font-bold uppercase cursor-pointer"
                                   >
-                                    <Eye className="w-4 h-4" />
+                                    View
                                   </button>
                                   <button 
                                     onClick={() => handleEditGame(game)}
-                                    className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-white cursor-pointer"
-                                    title="Edit parameters"
-                                    aria-label="Edit game"
+                                    className="px-2.5 py-1.5 hover:bg-zinc-100 text-zinc-700 rounded-lg transition border border-zinc-200 bg-white text-[10px] font-bold uppercase cursor-pointer"
                                   >
-                                    <PencilSimple className="w-4 h-4" />
+                                    Edit
                                   </button>
                                   <button 
                                     onClick={() => handleDeleteGame(game.id)}
-                                    className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition border border-red-100 bg-red-50/20 cursor-pointer"
-                                    title="Delete product"
-                                    aria-label="Delete game"
+                                    className="px-2.5 py-1.5 hover:bg-red-50 text-red-600 rounded-lg transition border border-red-100 bg-red-50/30 text-[10px] font-bold uppercase cursor-pointer"
                                   >
-                                    <Trash className="w-4 h-4" />
+                                    Delete
                                   </button>
                                 </div>
                               </td>
@@ -2301,7 +2229,7 @@ const Admin = () => {
                     </table>
                   </div>
 
-                  {/* Mobile Standalone Separate Cards Layout (320px to 430px) */}
+                  {/* Mobile Standalone Separate Cards Layout */}
                   <div className="flex flex-col gap-3.5 md:hidden">
                     {filteredGames.map(game => {
                       const disc = game.steam_price > game.price 
@@ -2316,7 +2244,6 @@ const Admin = () => {
                           key={game.id} 
                           className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs space-y-3 text-xs text-left"
                         >
-                          {/* Card Top: Game Image + Details */}
                           <div className="flex gap-3 items-start">
                             <div className="w-16 h-16 rounded-xl bg-zinc-100 border border-zinc-200/70 shrink-0 overflow-hidden relative shadow-2xs">
                               <img 
@@ -2333,16 +2260,15 @@ const Admin = () => {
                               <h4 className="font-bold text-zinc-950 text-sm truncate leading-tight" title={game.title}>
                                 {game.title}
                               </h4>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <PlatformBadge platform={platName} showName={true} className="scale-90 origin-left" />
-                              </div>
                               <p className="text-zinc-600 font-bold uppercase text-[9px] tracking-wider">
-                                {accountTypeLabel}
+                                {platName} · {accountTypeLabel}
+                              </p>
+                              <p className="text-zinc-500 text-[10px] font-semibold">
+                                {Number(game.sales_count) || 0} customer purchases
                               </p>
                             </div>
                           </div>
 
-                          {/* Card Middle: Stock, Order Priority, Locked Status */}
                           <div className="flex items-center justify-between gap-2 flex-wrap bg-[#F7F7F8] p-2.5 rounded-xl border border-zinc-100">
                             <div className="flex items-center gap-2">
                               <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
@@ -2353,17 +2279,16 @@ const Admin = () => {
                                 {game.in_stock !== false ? "IN STOCK" : "OUT OF STOCK"}
                               </span>
                               <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">
-                                ORDER: {game.display_order ?? 0}
+                                PRIORITY: {game.display_order ?? 0}
                               </span>
                             </div>
                             {isPlatformLocked && (
                               <span className="px-1.5 py-0.5 rounded bg-red-50 text-[#E10600] border border-red-100 font-black text-[8px] uppercase tracking-wider">
-                                🔒 LOCKED
+                                LOCKED
                               </span>
                             )}
                           </div>
                           
-                          {/* Card Bottom: Pricing & Actions */}
                           <div className="flex items-center justify-between pt-1 border-t border-zinc-100/80 gap-2">
                             <div className="flex items-baseline gap-1.5 shrink-0">
                               <span className="font-black text-zinc-950 text-base">₹{game.price}</span>
@@ -2377,28 +2302,22 @@ const Admin = () => {
                             
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button 
-                                onClick={() => { const w = window.open(`/game/${game.id}`, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }}
-                                className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 text-zinc-700 rounded-lg border border-zinc-200 bg-white active:scale-95 transition cursor-pointer"
-                                title="View Product"
-                                aria-label="View game"
+                                onClick={() => { const w = window.open(`/games/${game.id}`, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }}
+                                className="px-2.5 py-1.5 hover:bg-zinc-100 text-zinc-700 rounded-lg border border-zinc-200 bg-white text-[10px] font-bold uppercase cursor-pointer"
                               >
-                                <Eye className="w-4 h-4" />
+                                View
                               </button>
                               <button 
                                 onClick={() => handleEditGame(game)}
-                                className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 text-zinc-700 rounded-lg border border-zinc-200 bg-white active:scale-95 transition cursor-pointer"
-                                title="Edit parameters"
-                                aria-label="Edit game"
+                                className="px-2.5 py-1.5 hover:bg-zinc-100 text-zinc-700 rounded-lg border border-zinc-200 bg-white text-[10px] font-bold uppercase cursor-pointer"
                               >
-                                <PencilSimple className="w-4 h-4" />
+                                Edit
                               </button>
                               <button 
                                 onClick={() => handleDeleteGame(game.id)}
-                                className="w-8 h-8 flex items-center justify-center hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg border border-red-100 bg-red-50/30 active:scale-95 transition cursor-pointer"
-                                title="Delete product"
-                                aria-label="Delete game"
+                                className="px-2.5 py-1.5 hover:bg-red-50 text-red-600 rounded-lg border border-red-100 bg-red-50/30 text-[10px] font-bold uppercase cursor-pointer"
                               >
-                                <Trash className="w-4 h-4" />
+                                Delete
                               </button>
                             </div>
                           </div>
@@ -2411,67 +2330,167 @@ const Admin = () => {
             </div>
           )}
 
-          {/* 3B. LATEST GAMES & COMBO GAMES CURATED MANAGERS */}
-          {(activeTab === "latest" || activeTab === "combos") && (() => {
-            const isLatest = activeTab === "latest";
-            const flagKey = isLatest ? "is_new" : "is_bundle";
-            const sectionTitle = isLatest ? "Latest Games" : "Combo Games";
-            const sectionDesc = isLatest
-              ? "Manage new release titles featured in the Home page Latest Games section."
-              : "Create and manage multi-game combo packs featured in the Home page Combo Games section.";
-            const ctaLabel = isLatest ? "Add New Latest Game" : "Create Combo Game";
-            const list = isLatest ? latestCollectionGames : comboCollectionGames;
+          {/* 3B. STOREFRONT HOME SECTIONS (Customer-Purchase Driven) */}
+          {activeTab === "sections" && (() => {
+            const sectionConfigs = [
+              {
+                id: "hero",
+                label: "Hero Section",
+                title: "Hero Carousel",
+                desc: "Top 5 in-stock single games automatically selected for the Homepage Hero banner based on customer purchases.",
+                list: homeSections.heroGames.slice(0, 12),
+                homeLimit: 5,
+                mode: "auto",
+              },
+              {
+                id: "latest",
+                label: "Latest Games",
+                title: "Latest Games",
+                desc: "New releases marked for the Latest Games row, ranked by customer purchases and newest additions.",
+                list: homeSections.latestGames,
+                homeLimit: 10,
+                mode: "flag",
+                flagKey: "is_new",
+                ctaLabel: "+ Add Latest Game",
+              },
+              {
+                id: "combos",
+                label: "Combo Pack",
+                title: "Combo Packs",
+                desc: "Multi-game bundle packs featured in Combo Games, ordered by customer purchases.",
+                list: homeSections.comboGames,
+                homeLimit: 10,
+                mode: "flag",
+                flagKey: "is_bundle",
+                ctaLabel: "+ Create Combo Pack",
+              },
+              {
+                id: "bestselling",
+                label: "Best Selling",
+                title: "Best Selling Games",
+                desc: "Storefront Best Selling row ordered by total confirmed customer purchases and revenue.",
+                list: homeSections.bestSellingGames.slice(0, 15),
+                homeLimit: 5,
+                mode: "auto",
+              },
+              {
+                id: "deals",
+                label: "Today's Deals",
+                title: "Today's Deals",
+                desc: "Discounted titles (Sale Price < Steam Price) ranked by customer purchases and highest discount.",
+                list: homeSections.todayDealsGames.slice(0, 20),
+                homeLimit: 5,
+                mode: "deals",
+              },
+              {
+                id: "trending",
+                label: "Trending Now",
+                title: "Trending Now",
+                desc: "Top games ordered by recent 30-day customer purchases, falling back to overall sales.",
+                list: homeSections.trendingNowGames.slice(0, 15),
+                homeLimit: 5,
+                mode: "auto",
+              },
+            ];
+
+            const currentSection = sectionConfigs.find(s => s.id === sectionTab) || sectionConfigs[0];
+            const list = currentSection.list;
             const existingIds = new Set(list.map(g => g.id));
-            const availableToAdd = nonBannerGames.filter(g => !existingIds.has(g.id));
+            const availableToAdd = catalogGames.filter(g => !existingIds.has(g.id));
 
             return (
               <div className="space-y-6 animate-fade-in text-left">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
                   <div>
                     <div className="flex items-center gap-2.5">
-                      <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">{sectionTitle}</h1>
+                      <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Home Sections</h1>
                       <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700 font-extrabold text-xs">
-                        {list.length} {list.length === 1 ? "Game" : "Games"}
+                        Customer-Purchase Driven
                       </span>
                     </div>
-                    <p className="text-xs text-zinc-500 mt-1">{sectionDesc}</p>
+                    <p className="text-xs text-zinc-500 mt-1">
+                      Hero, Latest, Combo Packs, Best Selling, Today's Deals, and Trending Now are automatically ordered by customer purchases.
+                    </p>
                   </div>
-                  <button
-                    onClick={() => handleOpenAddGame(isLatest ? { is_new: true } : { is_bundle: true })}
-                    className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all hover:shadow-md flex items-center justify-center gap-1.5 shadow-sm cursor-pointer min-h-[42px]"
-                  >
-                    <Plus className="w-4 h-4" weight="bold" /> {ctaLabel}
-                  </button>
+                  {currentSection.mode === "flag" ? (
+                    <button
+                      onClick={() => handleOpenAddGame(currentSection.flagKey === "is_new" ? { is_new: true } : { is_bundle: true })}
+                      className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer min-h-[42px]"
+                    >
+                      {currentSection.ctaLabel}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleOpenAddGame()}
+                      className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer min-h-[42px]"
+                    >
+                      + Add Game
+                    </button>
+                  )}
                 </div>
 
-                {/* Quick-add existing store game */}
-                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-                  <select
-                    value={quickAddGameId}
-                    onChange={(e) => setQuickAddGameId(e.target.value)}
-                    className="flex-1 h-10 bg-zinc-50 border border-[#E5E5E5] rounded-xl px-3.5 text-xs font-semibold text-zinc-800 outline-none focus:border-[#E10600]"
-                    aria-label={`Select existing game to add to ${sectionTitle}`}
-                  >
-                    <option value="">Select an existing store game to add to {sectionTitle}...</option>
-                    {availableToAdd.map(g => (
-                      <option key={g.id} value={g.id}>
-                        {g.title} — ₹{g.price} ({g.platforms?.name || g.platform || "Steam"})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={!quickAddGameId || flagUpdatingId === quickAddGameId}
-                    onClick={() => handleToggleGameFlag(
-                      quickAddGameId,
-                      { [flagKey]: true },
-                      `Added to ${sectionTitle}`
-                    )}
-                    className="bg-zinc-900 hover:bg-black disabled:opacity-40 text-white px-5 h-10 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shrink-0"
-                  >
-                    {flagUpdatingId === quickAddGameId ? "Adding..." : `Add to ${sectionTitle}`}
-                  </button>
+                {/* 6-Section Sub-Tabs */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none select-none">
+                  {sectionConfigs.map(sec => {
+                    const isSel = sec.id === currentSection.id;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        onClick={() => setSectionTab(sec.id)}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider shrink-0 transition cursor-pointer ${
+                          isSel
+                            ? "bg-[#E10600] text-white shadow-xs"
+                            : "bg-white border border-[#E5E5E5] text-zinc-700 hover:bg-zinc-50"
+                        }`}
+                      >
+                        {sec.label} ({sec.list.length})
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {/* Section Description Banner */}
+                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-black uppercase tracking-wide text-zinc-900">{currentSection.title}</h2>
+                    <p className="text-xs text-zinc-500 mt-0.5">{currentSection.desc}</p>
+                  </div>
+                  <span className="text-[11px] font-bold text-zinc-600 bg-zinc-100 px-3 py-1 rounded-full shrink-0">
+                    Top {currentSection.homeLimit} shown on Home
+                  </span>
+                </div>
+
+                {/* Quick-add existing store game for Latest Games / Combo Packs */}
+                {currentSection.mode === "flag" && (
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                    <select
+                      value={quickAddGameId}
+                      onChange={(e) => setQuickAddGameId(e.target.value)}
+                      className="flex-1 h-10 bg-zinc-50 border border-[#E5E5E5] rounded-xl px-3.5 text-xs font-semibold text-zinc-800 outline-none focus:border-[#E10600]"
+                      aria-label={`Select existing game to add to ${currentSection.title}`}
+                    >
+                      <option value="">Select an existing store game to add to {currentSection.title}...</option>
+                      {availableToAdd.map(g => (
+                        <option key={g.id} value={g.id}>
+                          {g.title} — ₹{g.price} ({g.platforms?.name || g.platform || "Steam"})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!quickAddGameId || flagUpdatingId === quickAddGameId}
+                      onClick={() => handleToggleGameFlag(
+                        quickAddGameId,
+                        { [currentSection.flagKey]: true },
+                        `Added to ${currentSection.title}`
+                      )}
+                      className="bg-zinc-900 hover:bg-black disabled:opacity-40 text-white px-5 h-10 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shrink-0"
+                    >
+                      {flagUpdatingId === quickAddGameId ? "Adding..." : `Add to ${currentSection.title}`}
+                    </button>
+                  </div>
+                )}
 
                 {loadingGames ? (
                   <div className="bg-white border border-[#E5E5E5] rounded-2xl p-16 flex justify-center items-center shadow-xs">
@@ -2479,7 +2498,7 @@ const Admin = () => {
                   </div>
                 ) : list.length === 0 ? (
                   <div className="bg-white border border-[#E5E5E5] rounded-2xl p-12 text-center text-zinc-400 text-xs shadow-xs">
-                    No games in {sectionTitle} yet. Click "{ctaLabel}" or pick an existing game above.
+                    No eligible in-stock games found for {currentSection.title} yet.
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -2487,94 +2506,108 @@ const Admin = () => {
                       <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
                         <thead>
                           <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                            <th className="py-3.5 px-6">Image</th>
-                            <th className="py-3.5 px-6">Game Title</th>
-                            <th className="py-3.5 px-6">Genre</th>
-                            <th className="py-3.5 px-6">Price</th>
-                            <th className="py-3.5 px-6">Stock</th>
-                            <th className="py-3.5 px-6 text-center">Actions</th>
+                            <th className="py-3.5 px-5">Rank</th>
+                            <th className="py-3.5 px-5">Game</th>
+                            <th className="py-3.5 px-5">Price</th>
+                            <th className="py-3.5 px-5">All-Time Purchases</th>
+                            <th className="py-3.5 px-5">30d Purchases</th>
+                            <th className="py-3.5 px-5">Revenue</th>
+                            <th className="py-3.5 px-5 text-center">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-100">
-                          {list.map(game => (
-                            <tr key={game.id} className="hover:bg-zinc-50/70 transition duration-150">
-                              <td className="py-4 px-6 shrink-0">
-                                <img src={game.image_url || "/placeholder.jpg"} alt={game.title} loading="lazy" decoding="async" className="w-12 h-9 object-cover rounded-lg bg-zinc-100 border border-zinc-200/60" />
-                              </td>
-                              <td className="py-4 px-6">
-                                <span className="font-bold text-zinc-900 text-sm block">{game.title}</span>
-                                <span className="text-[10px] text-zinc-500 font-bold uppercase">{game.platforms?.name || game.platform || "Steam"}</span>
-                              </td>
-                              <td className="py-4 px-6 text-zinc-600 font-bold uppercase tracking-wider text-[10px]">
-                                {game.categories?.name || "Uncategorized"}
-                              </td>
-                              <td className="py-4 px-6 font-black text-zinc-900 text-sm">
-                                ₹{game.price}
-                                {game.steam_price > game.price && (
-                                  <span className="ml-2 text-zinc-400 line-through text-xs font-semibold">₹{game.steam_price}</span>
-                                )}
-                              </td>
-                              <td className="py-4 px-6">
-                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                                  game.in_stock !== false ? "bg-green-50 text-[#16A34A] border border-green-100" : "bg-red-50 text-[#DC2626] border border-red-100"
-                                }`}>
-                                  {game.in_stock !== false ? "In Stock" : "Out of Stock"}
-                                </span>
-                              </td>
-                              <td className="py-4 px-6 text-center">
-                                <div className="flex justify-center items-center gap-1.5">
-                                  <button
-                                    onClick={() => handleEditGame(game)}
-                                    className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-white cursor-pointer"
-                                    title="Edit game"
-                                  >
-                                    <PencilSimple className="w-4 h-4" />
-                                  </button>
-                                  <button
-                                    disabled={flagUpdatingId === game.id}
-                                    onClick={() => handleToggleGameFlag(game.id, { [flagKey]: false }, `Removed from ${sectionTitle}`)}
-                                    className="px-2.5 py-1.5 hover:bg-amber-50 text-amber-700 rounded-lg transition border border-amber-200 bg-amber-50/40 text-[10px] font-bold uppercase cursor-pointer"
-                                    title={`Remove from ${sectionTitle} (keeps game in store)`}
-                                  >
-                                    Remove
-                                  </button>
-                                  <button
-                                    onClick={() => handleDeleteGame(game.id)}
-                                    className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition border border-red-100 bg-red-50/20 cursor-pointer"
-                                    title="Delete game permanently"
-                                  >
-                                    <Trash className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
+                          {list.map((game, idx) => {
+                            const isVisibleOnHome = idx < currentSection.homeLimit;
+                            const disc = game.steam_price > game.price
+                              ? Math.round(((game.steam_price - game.price) / game.steam_price) * 100)
+                              : 0;
+
+                            return (
+                              <tr key={game.id} className="hover:bg-zinc-50/70 transition duration-150">
+                                <td className="py-4 px-5">
+                                  <span className="font-black text-zinc-900 text-sm block">#{idx + 1}</span>
+                                  {isVisibleOnHome && (
+                                    <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded inline-block mt-1">
+                                      Live on Home
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-4 px-5">
+                                  <div className="flex items-center gap-3">
+                                    <img src={game.image_url || "/placeholder.jpg"} alt={game.title} loading="lazy" decoding="async" className="w-12 h-9 object-cover rounded-lg bg-zinc-100 border border-zinc-200/60 shrink-0" />
+                                    <div className="min-w-0">
+                                      <span className="font-bold text-zinc-900 text-sm block truncate">{game.title}</span>
+                                      <span className="text-[10px] text-zinc-500 font-bold uppercase">
+                                        {game.platforms?.name || game.platform || "Steam"} · {game.categories?.name || "Game"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-4 px-5">
+                                  <span className="font-black text-zinc-900 text-sm">₹{game.price}</span>
+                                  {game.steam_price > game.price && (
+                                    <span className="ml-1.5 text-zinc-400 line-through text-xs">₹{game.steam_price}</span>
+                                  )}
+                                  {disc > 0 && (
+                                    <span className="ml-1.5 text-[#E10600] font-bold text-[10px]">-{disc}%</span>
+                                  )}
+                                </td>
+                                <td className="py-4 px-5 font-bold text-zinc-800">{Number(game.sales_count) || 0} sold</td>
+                                <td className="py-4 px-5 font-bold text-zinc-600">{Number(game.recent_sales_count) || 0} sold</td>
+                                <td className="py-4 px-5 font-black text-zinc-900">₹{Math.round(Number(game.sales_revenue) || 0).toLocaleString()}</td>
+                                <td className="py-4 px-5 text-center">
+                                  <div className="flex justify-center items-center gap-1.5">
+                                    <button
+                                      onClick={() => handleEditGame(game)}
+                                      className="px-2.5 py-1.5 hover:bg-zinc-100 text-zinc-700 rounded-lg transition border border-zinc-200 bg-white text-[10px] font-bold uppercase cursor-pointer"
+                                    >
+                                      {currentSection.mode === "deals" ? "Edit Deal" : "Edit"}
+                                    </button>
+                                    {currentSection.mode === "flag" && (
+                                      <button
+                                        disabled={flagUpdatingId === game.id}
+                                        onClick={() => handleToggleGameFlag(game.id, { [currentSection.flagKey]: false }, `Removed from ${currentSection.title}`)}
+                                        className="px-2.5 py-1.5 hover:bg-amber-50 text-amber-700 rounded-lg transition border border-amber-200 bg-amber-50/40 text-[10px] font-bold uppercase cursor-pointer"
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
 
                     {/* Mobile Cards */}
                     <div className="flex flex-col gap-3 md:hidden">
-                      {list.map(game => (
+                      {list.map((game, idx) => (
                         <div key={game.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs space-y-3 text-xs">
                           <div className="flex gap-3 items-center">
-                            <img src={game.image_url || "/placeholder.jpg"} alt={game.title} loading="lazy" decoding="async" className="w-16 h-12 object-cover rounded-lg bg-zinc-100 shrink-0" />
+                            <span className="font-black text-[#E10600] text-sm shrink-0">#{idx + 1}</span>
+                            <img src={game.image_url || "/placeholder.jpg"} alt={game.title} loading="lazy" decoding="async" className="w-14 h-10 object-cover rounded-lg bg-zinc-100 shrink-0" />
                             <div className="flex-1 min-w-0">
                               <h4 className="font-bold text-zinc-950 text-sm truncate">{game.title}</h4>
-                              <span className="text-[10px] text-zinc-500 font-bold uppercase">{game.categories?.name || "Uncategorized"} · ₹{game.price}</span>
+                              <span className="text-[10px] text-zinc-500 font-bold uppercase">
+                                ₹{game.price} · {Number(game.sales_count) || 0} sold · {Number(game.recent_sales_count) || 0} (30d)
+                              </span>
                             </div>
                           </div>
                           <div className="flex items-center gap-2 pt-1 border-t border-zinc-100">
                             <button onClick={() => handleEditGame(game)} className="flex-1 py-2 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-xl font-bold text-zinc-700 cursor-pointer">
                               Edit
                             </button>
-                            <button
-                              disabled={flagUpdatingId === game.id}
-                              onClick={() => handleToggleGameFlag(game.id, { [flagKey]: false }, `Removed from ${sectionTitle}`)}
-                              className="flex-1 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl font-bold text-amber-800 cursor-pointer"
-                            >
-                              Remove
-                            </button>
+                            {currentSection.mode === "flag" && (
+                              <button
+                                disabled={flagUpdatingId === game.id}
+                                onClick={() => handleToggleGameFlag(game.id, { [currentSection.flagKey]: false }, `Removed from ${currentSection.title}`)}
+                                className="flex-1 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl font-bold text-amber-800 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -2585,20 +2618,54 @@ const Admin = () => {
             );
           })()}
 
-          {/* 4. CUSTOMERS */}
+          {/* 4. USERS (Customers & Admins) */}
           {activeTab === "users" && (
             <div className="space-y-6 animate-fade-in text-left">
-              <div>
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Customer Accounts</h1>
-                <p className="text-xs text-zinc-500 mt-1">Review user accounts, sign-up records, and order transaction volumes.</p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
+                <div>
+                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Users & Accounts</h1>
+                  <p className="text-xs text-zinc-500 mt-1">View registered customers, admin accounts, order volumes, and spending.</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {[
+                    { id: "ALL", label: `All (${usersList.length})` },
+                    { id: "user", label: `Customers (${usersList.filter(u => u.role !== "admin").length})` },
+                    { id: "admin", label: `Admins (${usersList.filter(u => u.role === "admin").length})` },
+                  ].map(pill => (
+                    <button
+                      key={pill.id}
+                      onClick={() => setUserRoleFilter(pill.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+                        userRoleFilter === pill.id
+                          ? "bg-[#E10600] text-white"
+                          : "bg-white border border-[#E5E5E5] text-zinc-700 hover:bg-zinc-50"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs">
+                <div className="relative max-w-sm">
+                  <MagnifyingGlass className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                  <input
+                    type="text"
+                    placeholder="Search by name or email..."
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2 border border-[#E5E5E5] rounded-xl text-xs font-semibold bg-[#F7F7F8] focus:outline-none focus:ring-1 focus:ring-[#E10600]"
+                  />
+                </div>
               </div>
 
               {loadingUsers ? (
                 <div className="py-20 flex justify-center items-center bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">
                   <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
                 </div>
-              ) : usersList.length === 0 ? (
-                <div className="py-20 text-center text-zinc-400 text-xs bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">No customer profiles registered.</div>
+              ) : filteredUsers.length === 0 ? (
+                <div className="py-20 text-center text-zinc-400 text-xs bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">No matching user accounts found.</div>
               ) : (
                 <>
                   {/* Desktop/Tablet Table */}
@@ -2609,21 +2676,22 @@ const Admin = () => {
                           <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
                             <th className="py-3.5 px-6">Name</th>
                             <th className="py-3.5 px-6">Email</th>
-                            <th className="py-3.5 px-6">Total Orders</th>
+                            <th className="py-3.5 px-6">Orders</th>
                             <th className="py-3.5 px-6">Total Spent</th>
-                            <th className="py-3.5 px-6">Joined Date</th>
-                            <th className="py-3.5 px-6">System Role</th>
+                            <th className="py-3.5 px-6">Joined</th>
+                            <th className="py-3.5 px-6">Role</th>
+                            <th className="py-3.5 px-6 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-100">
-                          {usersList.map(cust => (
+                          {filteredUsers.map(cust => (
                             <tr key={cust.id} className="hover:bg-zinc-50/50 transition duration-150">
                               <td className="py-4 px-6 font-bold text-zinc-800">{cust.full_name || "Verified Customer"}</td>
                               <td className="py-4 px-6 text-zinc-600 font-medium">{cust.email}</td>
                               <td className="py-4 px-6 font-semibold text-zinc-700">{cust.orders_count || 0}</td>
                               <td className="py-4 px-6 font-black text-zinc-900 text-sm">₹{cust.total_spent?.toLocaleString() || 0}</td>
                               <td className="py-4 px-6 text-zinc-500 font-medium">
-                                {cust.created_at ? new Date(cust.created_at).toLocaleDateString() : "Not specified"}
+                                {cust.created_at ? new Date(cust.created_at).toLocaleDateString() : "N/A"}
                               </td>
                               <td className="py-4 px-6">
                                 <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
@@ -2634,6 +2702,18 @@ const Admin = () => {
                                   {cust.role || "user"}
                                 </span>
                               </td>
+                              <td className="py-4 px-6 text-right">
+                                <button
+                                  onClick={() => {
+                                    setOrderSearch(cust.email);
+                                    setOrderStatusFilter("ALL");
+                                    setActiveTab("orders");
+                                  }}
+                                  className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold uppercase text-[10px] tracking-wider rounded-lg transition cursor-pointer"
+                                >
+                                  Orders
+                                </button>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -2643,7 +2723,7 @@ const Admin = () => {
 
                   {/* Mobile Cards Layout */}
                   <div className="flex flex-col gap-3.5 md:hidden">
-                    {usersList.map(cust => (
+                    {filteredUsers.map(cust => (
                       <div key={cust.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs text-xs text-left space-y-3.5">
                         <div className="flex justify-between items-start">
                           <div className="min-w-0 pr-2">
@@ -2670,7 +2750,7 @@ const Admin = () => {
                           </div>
                           <div className="col-span-2 border-t border-zinc-200/60 pt-2">
                             <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">JOINED DATE</span>
-                            <span className="font-bold text-zinc-800">{cust.created_at ? new Date(cust.created_at).toLocaleDateString("en-IN", { day: 'numeric', month: 'short', year: 'numeric' }) : "Not specified"}</span>
+                            <span className="font-bold text-zinc-800">{cust.created_at ? new Date(cust.created_at).toLocaleDateString("en-IN", { day: 'numeric', month: 'short', year: 'numeric' }) : "N/A"}</span>
                           </div>
                         </div>
 
@@ -2683,7 +2763,7 @@ const Admin = () => {
                             }}
                             className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold uppercase text-[10px] tracking-wider rounded-lg transition cursor-pointer"
                           >
-                            View Orders →
+                            View Orders
                           </button>
                         </div>
                       </div>
@@ -2700,33 +2780,32 @@ const Admin = () => {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
                 <div>
                   <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Categories Management</h1>
-                  <p className="text-xs text-zinc-500 mt-1">Manage game genres and categories dynamically linked to the database.</p>
+                  <p className="text-xs text-zinc-500 mt-1">Manage game genres and categories linked to the store catalog.</p>
                 </div>
                 <button
                   onClick={() => { setEditingCategory(null); setCategoryName(""); setShowCategoryModal(true); }}
-                  className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-lg text-xs font-black uppercase tracking-wider transition-transform hover:scale-102 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                  className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-lg text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" /> Add Category
+                  + Add Category
                 </button>
               </div>
 
               <div>
                 {loadingCategories ? (
-                  <div className="py-20 flex justify-center items-center bg-white border border-[#E5E5E5] rounded-[16px] shadow-xs">
+                  <div className="py-20 flex justify-center items-center bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">
                     <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
                   </div>
-                ) : categories.length === 0 ? (
-                  <div className="py-20 text-center select-none text-zinc-400 text-xs bg-white border border-[#E5E5E5] rounded-[16px]">No product categories created yet.</div>
+                ) : regularCategories.length === 0 ? (
+                  <div className="py-20 text-center select-none text-zinc-400 text-xs bg-white border border-[#E5E5E5] rounded-2xl">No product categories created yet.</div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {categories.map(cat => {
-                      const gameCount = games.filter(g => g.category_id === cat.id).length;
+                    {regularCategories.map(cat => {
+                      const gameCount = catalogGames.filter(g => g.category_id === cat.id).length;
                       return (
-                        <div key={cat.id} className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 shadow-xs flex flex-col justify-between select-none text-left">
+                        <div key={cat.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs flex flex-col justify-between select-none text-left">
                           <div>
-                            <div className="flex items-center gap-2 text-zinc-800 font-black text-sm uppercase tracking-wide">
-                              <span>🎮</span>
-                              <span>{cat.name}</span>
+                            <div className="text-zinc-900 font-black text-sm uppercase tracking-wide">
+                              {cat.name}
                             </div>
                             <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider block mt-1.5">{gameCount} Games Listed</span>
                             <span className="font-mono text-[9px] text-zinc-400 block mt-0.5 truncate" title={cat.id}>ID: #{cat.id.substring(0, 8)}</span>
@@ -2760,25 +2839,20 @@ const Admin = () => {
           {/* 6. PLATFORMS */}
           {activeTab === "platforms" && (
             <div className="space-y-6 animate-fade-in text-left">
-              {/* Header & Metrics Summary */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
                 <div>
                   <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Platform Configurations</h1>
-                  <p className="text-xs text-zinc-500 mt-1">Manage database-driven platform locking, storefront visibility, and real catalog counts.</p>
+                  <p className="text-xs text-zinc-500 mt-1">Lock or unlock platforms on the storefront and review linked catalog counts.</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={fetchPlatforms}
-                    disabled={loadingPlatforms}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E5E5E5] hover:bg-zinc-50 rounded-xl text-xs font-bold text-zinc-700 transition"
-                  >
-                    <ArrowClockwise className={`w-3.5 h-3.5 ${loadingPlatforms ? "animate-spin text-[#E10600]" : ""}`} />
-                    Refresh
-                  </button>
-                </div>
+                <button
+                  onClick={fetchPlatforms}
+                  disabled={loadingPlatforms}
+                  className="px-3.5 py-2 bg-white border border-[#E5E5E5] hover:bg-zinc-50 rounded-xl text-xs font-bold text-zinc-700 transition cursor-pointer"
+                >
+                  {loadingPlatforms ? "Refreshing..." : "Refresh"}
+                </button>
               </div>
 
-              {/* Summary Metrics Bar */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 select-none">
                 <div className="bg-white border border-[#E5E5E5] rounded-xl p-3.5">
                   <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Total Platforms</span>
@@ -2797,7 +2871,7 @@ const Admin = () => {
                   </span>
                 </div>
                 <div className="bg-white border border-[#E5E5E5] rounded-xl p-3.5">
-                  <span className="text-[10px] text-[#E10600] font-bold uppercase tracking-wider block">Total Linked Products</span>
+                  <span className="text-[10px] text-[#E10600] font-bold uppercase tracking-wider block">Linked Products</span>
                   <span className="text-xl font-black text-[#E10600]">
                     {platforms.reduce((acc, p) => acc + (p.product_count || 0), 0)}
                   </span>
@@ -2812,9 +2886,8 @@ const Admin = () => {
                       <th className="py-3.5 px-6">Platform</th>
                       <th className="py-3.5 px-6">Account Type</th>
                       <th className="py-3.5 px-6">Product Count</th>
-                      <th className="py-3.5 px-6">System Status</th>
-                      <th className="py-3.5 px-6">Storefront Visibility</th>
-                      <th className="py-3.5 px-6 text-right">Lock / Unlock Action</th>
+                      <th className="py-3.5 px-6">Visibility</th>
+                      <th className="py-3.5 px-6 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E5E5]">
@@ -2825,9 +2898,7 @@ const Admin = () => {
                         <tr key={plat.id} className="hover:bg-zinc-50/80 transition-colors">
                           <td className="py-4 px-6">
                             <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-50 border border-zinc-100 shrink-0">
-                                <PlatformIcon platform={plat.name} size={18} className="text-zinc-700" />
-                              </div>
+                              <PlatformIcon platform={plat.name} size={18} className="text-zinc-700 shrink-0" />
                               <div>
                                 <span className="font-bold text-zinc-900 block">{plat.name}</span>
                                 <span className="text-[10px] text-zinc-400 font-medium">{plat.launcher_name || plat.name}</span>
@@ -2838,50 +2909,31 @@ const Admin = () => {
                             <span className="font-semibold text-zinc-700">{plat.account_type_label || getPlatformAccountType(plat.name)}</span>
                           </td>
                           <td className="py-4 px-6">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-800 font-extrabold text-[11px]">
+                            <span className="px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-800 font-extrabold text-[11px]">
                               {plat.product_count || 0} Products
                             </span>
                           </td>
                           <td className="py-4 px-6">
                             <span className={`text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                              plat.is_active !== false
-                                ? "bg-emerald-50 text-emerald-600 border border-emerald-100"
-                                : "bg-zinc-100 text-zinc-500 border border-zinc-200"
-                            }`}>
-                              {plat.is_active !== false ? "ACTIVE" : "INACTIVE"}
-                            </span>
-                          </td>
-                          <td className="py-4 px-6">
-                            <span className={`text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${
                               isLive
                                 ? "bg-emerald-50 text-emerald-600 border border-emerald-100"
                                 : "bg-red-50 text-[#E10600] border border-red-100"
                             }`}>
-                              {isLive ? <LockOpen className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                               {isLive ? "UNLOCKED" : "LOCKED"}
                             </span>
                           </td>
                           <td className="py-4 px-6 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                onClick={() => handleTogglePlatformLock(plat)}
-                                disabled={isBusy}
-                                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition ${
-                                  isLive
-                                    ? "bg-red-50 hover:bg-red-100 text-[#E10600] border border-red-200"
-                                    : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
-                                } disabled:opacity-50 min-h-[36px]`}
-                              >
-                                {isBusy ? (
-                                  <ArrowClockwise className="w-3.5 h-3.5 animate-spin" />
-                                ) : isLive ? (
-                                  <Lock className="w-3.5 h-3.5" weight="bold" />
-                                ) : (
-                                  <LockOpen className="w-3.5 h-3.5" weight="bold" />
-                                )}
-                                {isLive ? "LOCK" : "UNLOCK"}
-                              </button>
-                            </div>
+                            <button
+                              onClick={() => handleTogglePlatformLock(plat)}
+                              disabled={isBusy}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+                                isLive
+                                  ? "bg-red-50 hover:bg-red-100 text-[#E10600] border border-red-200"
+                                  : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                              } disabled:opacity-50 min-h-[36px]`}
+                            >
+                              {isBusy ? "Updating..." : isLive ? "Lock" : "Unlock"}
+                            </button>
                           </td>
                         </tr>
                       );
@@ -2890,7 +2942,7 @@ const Admin = () => {
                 </table>
               </div>
 
-              {/* Mobile Cards Layout (No Horizontal Overflow) */}
+              {/* Mobile Cards Layout */}
               <div className="md:hidden space-y-3">
                 {platforms.map((plat) => {
                   const isLive = !plat.is_locked;
@@ -2899,9 +2951,7 @@ const Admin = () => {
                     <div key={plat.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs flex flex-col gap-3 select-none">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-zinc-50 border border-zinc-100 shrink-0">
-                            <PlatformIcon platform={plat.name} size={20} className="text-zinc-700" />
-                          </div>
+                          <PlatformIcon platform={plat.name} size={20} className="text-zinc-700 shrink-0" />
                           <div className="min-w-0">
                             <h3 className="font-bold text-zinc-900 text-sm truncate">{plat.name}</h3>
                             <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">
@@ -2909,16 +2959,13 @@ const Admin = () => {
                             </span>
                           </div>
                         </div>
-                        <div className="flex flex-col items-end gap-1 shrink-0">
-                          <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                            isLive
-                              ? "bg-emerald-50 text-emerald-600 border border-emerald-100"
-                              : "bg-red-50 text-[#E10600] border border-red-100"
-                          }`}>
-                            {isLive ? <LockOpen className="w-2.5 h-2.5" /> : <Lock className="w-2.5 h-2.5" />}
-                            {isLive ? "UNLOCKED" : "LOCKED"}
-                          </span>
-                        </div>
+                        <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0 ${
+                          isLive
+                            ? "bg-emerald-50 text-emerald-600 border border-emerald-100"
+                            : "bg-red-50 text-[#E10600] border border-red-100"
+                        }`}>
+                          {isLive ? "UNLOCKED" : "LOCKED"}
+                        </span>
                       </div>
 
                       <div className="bg-zinc-50 border border-zinc-100 rounded-xl p-2.5 flex items-center justify-between text-xs">
@@ -2929,20 +2976,13 @@ const Admin = () => {
                       <button
                         onClick={() => handleTogglePlatformLock(plat)}
                         disabled={isBusy}
-                        className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition ${
+                        className={`w-full py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition ${
                           isLive
                             ? "bg-red-50 hover:bg-red-100 text-[#E10600] border border-red-200"
                             : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
                         } disabled:opacity-50 min-h-[42px]`}
                       >
-                        {isBusy ? (
-                          <ArrowClockwise className="w-3.5 h-3.5 animate-spin" />
-                        ) : isLive ? (
-                          <Lock className="w-3.5 h-3.5" weight="bold" />
-                        ) : (
-                          <LockOpen className="w-3.5 h-3.5" weight="bold" />
-                        )}
-                        {isLive ? "LOCK STOREFRONT ACCESS" : "UNLOCK STOREFRONT ACCESS"}
+                        {isBusy ? "Updating..." : isLive ? "Lock Storefront Access" : "Unlock Storefront Access"}
                       </button>
                     </div>
                   );
@@ -2951,339 +2991,12 @@ const Admin = () => {
             </div>
           )}
 
-          {/* 7. OFFERS & DEALS */}
-          {activeTab === "offers" && (
-            <div className="space-y-6 animate-fade-in text-left">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
-                <div>
-                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Active Promotional Deals</h1>
-                  <p className="text-xs text-zinc-500 mt-1">Catalog titles currently featured with active discount pricing.</p>
-                </div>
-                <div className="bg-white border border-[#E5E5E5] px-4 py-2 rounded-lg text-xs font-bold text-zinc-700">
-                  Total Active Deals: <span className="text-[#E10600] font-black">{dealsGames.length}</span>
-                </div>
-              </div>
-
-              {dealsGames.length === 0 ? (
-                <div className="py-20 text-center text-zinc-400 text-xs bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">No active discounted games.</div>
-              ) : (
-                <>
-                  {/* Desktop/Tablet Table */}
-                  <div className="hidden md:block bg-white border border-[#E5E5E5] rounded-2xl overflow-hidden shadow-xs">
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
-                        <thead>
-                          <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                            <th className="py-3.5 px-6">Image</th>
-                            <th className="py-3.5 px-6">Game Title</th>
-                            <th className="py-3.5 px-6">Platform</th>
-                            <th className="py-3.5 px-6">Our Price</th>
-                            <th className="py-3.5 px-6">Steam Price</th>
-                            <th className="py-3.5 px-6">Discount</th>
-                            <th className="py-3.5 px-6 text-center">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-100">
-                          {dealsGames.map(game => {
-                            const disc = Math.round(((game.steam_price - game.price) / game.steam_price) * 100);
-                            return (
-                              <tr key={game.id} className="hover:bg-zinc-50/50 transition duration-150">
-                                <td className="py-4 px-6 shrink-0">
-                                  <img src={game.image_url} alt="" className="w-12 h-8.5 object-cover rounded-lg bg-zinc-100 border border-zinc-200/50" />
-                                </td>
-                                <td className="py-4 px-6 font-bold text-zinc-800 text-sm">{game.title}</td>
-                                <td className="py-4 px-6 text-zinc-500 font-bold uppercase text-[10px]">{game.platform || "Steam"}</td>
-                                <td className="py-4 px-6 font-black text-zinc-900 text-sm">₹{game.price}</td>
-                                <td className="py-4 px-6 text-zinc-400 line-through font-semibold">₹{game.steam_price}</td>
-                                <td className="py-4 px-6">
-                                  <span className="bg-red-50 text-[#E10600] border border-red-100 px-2.5 py-0.5 rounded-full text-[10px] font-black">
-                                    -{disc}% OFF
-                                  </span>
-                                </td>
-                                <td className="py-4 px-6 text-center">
-                                  <button
-                                    onClick={() => handleEditGame(game)}
-                                    className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition"
-                                    title="Edit Deal Price"
-                                  >
-                                    <PencilSimple className="w-4 h-4" />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Mobile Grid/Cards Layout */}
-                  <div className="flex flex-col md:hidden gap-3.5">
-                    {dealsGames.map(game => {
-                      const disc = Math.round(((game.steam_price - game.price) / game.steam_price) * 100);
-                      return (
-                        <div key={game.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs text-xs text-left space-y-3.5">
-                          <div className="flex gap-3.5">
-                            <img src={game.image_url} alt="" className="w-20 h-14 object-cover rounded-xl bg-zinc-100 border border-zinc-200/50 shrink-0" />
-                            <div className="flex-1 min-w-0">
-                              <h4 className="font-bold text-zinc-950 text-sm truncate">{game.title}</h4>
-                              <span className="text-zinc-500 font-bold uppercase text-[9px] block mt-0.5">{game.platform || "Steam"}</span>
-                              <span className="inline-block mt-1 bg-red-50 text-[#E10600] border border-red-100 px-2 py-0.5 rounded-full text-[9px] font-black">
-                                {disc}% OFF
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-3 bg-zinc-50 border border-zinc-100 rounded-xl p-3">
-                            <div>
-                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">OUR PRICE</span>
-                              <span className="font-black text-zinc-950 text-sm">₹{game.price}</span>
-                            </div>
-                            <div>
-                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">STEAM PRICE</span>
-                              <span className="text-zinc-400 line-through font-semibold text-xs">₹{game.steam_price}</span>
-                            </div>
-                          </div>
-
-                          <div className="flex justify-end border-t border-zinc-100 pt-3">
-                            <button
-                              onClick={() => handleEditGame(game)}
-                              className="px-4 py-2 bg-[#E10600] hover:bg-[#C80500] text-white rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                              title="Edit Deal Price"
-                            >
-                              <PencilSimple className="w-3.5 h-3.5" /> Edit Deal
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* 8. PAYMENTS */}
-          {activeTab === "payments" && (
-            <div className="space-y-6 animate-fade-in text-left">
-              <div>
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Payment Registries</h1>
-                <p className="text-xs text-zinc-500 mt-1">Audit customer UTR submission transaction details.</p>
-              </div>
-
-              {loadingOrders ? (
-                <div className="py-20 flex justify-center items-center bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">
-                  <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
-                </div>
-              ) : verifiedPayments.length === 0 ? (
-                <div className="py-20 text-center text-zinc-400 text-xs bg-white border border-[#E5E5E5] rounded-2xl shadow-xs">No transaction records found.</div>
-              ) : (
-                <>
-                  {/* Desktop/Tablet Table */}
-                  <div className="hidden md:block bg-white border border-[#E5E5E5] rounded-2xl overflow-hidden shadow-xs">
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
-                        <thead>
-                          <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                            <th className="py-3.5 px-6">Payment ID</th>
-                            <th className="py-3.5 px-6">UTR / Reference No</th>
-                            <th className="py-3.5 px-6">Customer</th>
-                            <th className="py-3.5 px-6">Amount</th>
-                            <th className="py-3.5 px-6">Method</th>
-                            <th className="py-3.5 px-6">Verified status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-100">
-                          {verifiedPayments.map(payment => (
-                            <tr key={payment.id} className="hover:bg-zinc-50/50 transition duration-150">
-                              <td className="py-4 px-6 font-mono text-[10px] text-zinc-500 font-bold">#{payment.id.slice(0, 8)}</td>
-                              <td className="py-4 px-6 font-mono text-zinc-800 font-bold">
-                                <div className="flex items-center gap-1.5">
-                                  <span>{payment.transaction_id || "--"}</span>
-                                  {payment.transaction_id && (
-                                    <button
-                                      onClick={() => {
-                                        navigator.clipboard.writeText(payment.transaction_id);
-                                        toast.success("UTR copied to clipboard!");
-                                      }}
-                                      className="p-1 hover:bg-zinc-100 rounded text-zinc-500 hover:text-zinc-800 transition"
-                                      title="Copy UTR"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="py-4 px-6">
-                                <p className="font-bold text-zinc-800">{payment.billing_name || payment.profiles?.full_name}</p>
-                              </td>
-                              <td className="py-4 px-6 font-black text-zinc-900 text-sm">₹{payment.total_price}</td>
-                              <td className="py-4 px-6 text-zinc-500 uppercase font-black text-[9px] tracking-wider">UPI / QR</td>
-                              <td className="py-4 px-6">
-                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                                  payment.payment_status === "paid" 
-                                    ? "bg-green-50 text-[#16A34A] border border-green-100" 
-                                    : payment.payment_status === "failed" 
-                                    ? "bg-red-50 text-[#DC2626] border border-red-100" 
-                                    : "bg-zinc-100 text-zinc-600 border border-zinc-200"
-                                }`}>
-                                  {payment.payment_status || "pending"}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Mobile Cards Layout */}
-                  <div className="flex flex-col md:hidden gap-3.5">
-                    {verifiedPayments.map(payment => {
-                      const customerName = payment.billing_name || payment.profiles?.full_name || "Verified Customer";
-                      const statusLabel = (payment.payment_status || "PENDING").toUpperCase();
-                      return (
-                        <div key={payment.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs text-xs text-left space-y-3.5">
-                          <div className="flex justify-between items-center border-b border-zinc-100 pb-2.5">
-                            <span className="font-mono text-[10px] text-zinc-500 font-bold">#{payment.id.substring(0, 8).toUpperCase()}</span>
-                            <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                              payment.payment_status === "paid" 
-                                ? "bg-green-50 text-[#16A34A] border border-green-100" 
-                                : payment.payment_status === "failed" || payment.payment_status === "rejected"
-                                ? "bg-red-50 text-[#DC2626] border border-red-100" 
-                                : "bg-amber-50 text-amber-600 border border-amber-100"
-                            }`}>
-                              {statusLabel}
-                            </span>
-                          </div>
-                          
-                          <div className="space-y-3">
-                            <div className="grid grid-cols-2 gap-3">
-                              <div>
-                                <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">CUSTOMER</span>
-                                <span className="font-bold text-zinc-950 block">{customerName}</span>
-                              </div>
-                              <div>
-                                <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">AMOUNT</span>
-                                <span className="font-black text-zinc-950 text-sm">₹{payment.total_price}</span>
-                              </div>
-                            </div>
-                            
-                            <div>
-                              <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">UTR / REFERENCE NO</span>
-                              <div className="flex items-center gap-1.5 font-mono select-all bg-zinc-50 px-3 py-2 rounded-xl border border-zinc-200 break-all text-left justify-between">
-                                <span className="font-bold text-zinc-800 text-[11px]">{payment.transaction_id || "--"}</span>
-                                {payment.transaction_id && (
-                                  <button
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(payment.transaction_id);
-                                      toast.success("UTR copied to clipboard!");
-                                    }}
-                                    className="p-1 hover:bg-zinc-200 rounded text-zinc-550 hover:text-zinc-800 shrink-0 transition"
-                                    title="Copy UTR"
-                                  >
-                                    <Copy className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            
-                            <div className="border-t border-zinc-100 pt-3 flex items-center justify-between">
-                              <div>
-                                <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">METHOD</span>
-                                <span className="text-zinc-500 uppercase font-black text-[9px] tracking-wider">UPI / QR</span>
-                              </div>
-                              <span className="text-[10px] text-zinc-400 font-medium">
-                                {payment.created_at ? new Date(payment.created_at).toLocaleDateString("en-IN", { day: 'numeric', month: 'short' }) : ""}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* 9. ANALYTICS */}
-          {activeTab === "analytics" && (
-            <div className="space-y-6 animate-fade-in text-left">
-              <div>
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Store Analytics</h1>
-                <p className="text-xs text-zinc-500 mt-1">Review sales stats, conversion levels, and transaction charts.</p>
-              </div>
-
-              {loadingOrders ? (
-                <div className="py-20 flex justify-center items-center bg-white border border-[#E5E5E5] rounded-[16px] shadow-xs">
-                  <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
-                </div>
-              ) : orders.length === 0 ? (
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-8 text-center max-w-xl mx-auto shadow-xs select-none">
-                  <ChartLineUp className="w-7 h-7 text-zinc-400 mx-auto mb-4" />
-                  <p className="text-zinc-500 text-xs">No analytics data available right now.</p>
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 shadow-xs select-none">
-                      <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Lifetime Revenue</span>
-                      <h3 className="text-2xl font-black text-zinc-950">₹{stats.revenue.toLocaleString()}</h3>
-                      <span className="text-[10px] text-emerald-600 font-bold mt-1.5 block">Verified Orders</span>
-                    </div>
-
-                    <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 shadow-xs select-none">
-                      <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Total Orders</span>
-                      <h3 className="text-2xl font-black text-zinc-950">{orders.length}</h3>
-                      <span className="text-[10px] text-blue-600 font-bold mt-1.5 block">{calculatedStats.processingCount} In Processing</span>
-                    </div>
-
-                    <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-5 shadow-xs select-none">
-                      <span className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Average Order Value</span>
-                      <h3 className="text-2xl font-black text-zinc-950">
-                        ₹{orders.length ? Math.round(stats.revenue / orders.length).toLocaleString() : 0}
-                      </h3>
-                      <span className="text-[10px] text-zinc-500 font-bold mt-1.5 block">Per Transaction</span>
-                    </div>
-                  </div>
-
-                  {/* Best Selling Games List */}
-                  <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-6 shadow-xs select-none">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800 mb-4 border-b border-zinc-100 pb-2">
-                      Best-Selling Games in Storefront
-                    </h3>
-                    {bestSellingGames.length === 0 ? (
-                      <p className="text-xs text-zinc-400 py-4">No sales recorded yet.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        {bestSellingGames.map((item, idx) => (
-                          <div key={idx} className="bg-zinc-50 border border-zinc-200/60 rounded-[16px] p-3.5 flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-lg bg-red-100 text-[#E10600] font-black text-xs flex items-center justify-center shrink-0">
-                              #{idx + 1}
-                            </div>
-                            <div className="min-w-0">
-                              <h4 className="font-bold text-zinc-900 text-xs truncate">{item.title}</h4>
-                              <span className="text-[10px] text-zinc-500 font-semibold mt-0.5 block">
-                                {item.count} sold • ₹{item.revenue}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 10. SUPPORT */}
+          {/* 7. SUPPORT & FEEDBACK */}
           {activeTab === "support" && (
             <div className="space-y-6 animate-fade-in text-left">
               <div>
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Customer Support Inquiries</h1>
-                <p className="text-xs text-zinc-500 mt-1">Review contact inquiries and connect directly with customers.</p>
+                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Support & Feedback</h1>
+                <p className="text-xs text-zinc-500 mt-1">Review customer contact inquiries, game requests, and feedback.</p>
               </div>
 
               {loadingContacts ? (
@@ -3527,6 +3240,12 @@ const Admin = () => {
                                         Reject
                                       </button>
                                     )}
+                                    <button
+                                      onClick={() => handleDeleteReview(rev.id)}
+                                      className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded font-bold text-[10px] uppercase tracking-wider transition select-none cursor-pointer"
+                                    >
+                                      Delete
+                                    </button>
                                   </div>
                                 </td>
                               </tr>
@@ -3632,6 +3351,12 @@ const Admin = () => {
                                   Reject
                                 </button>
                               )}
+                              <button
+                                onClick={() => handleDeleteReview(rev.id)}
+                                className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg font-bold text-[10px] uppercase tracking-wider transition select-none cursor-pointer"
+                              >
+                                Delete
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -3643,133 +3368,101 @@ const Admin = () => {
             </div>
           )}
 
-          {/* 11. SETTINGS */}
+          {/* 9. SETTINGS */}
           {activeTab === "settings" && (
-            <div className="space-y-6 animate-fade-in text-left select-none">
+            <div className="space-y-6 animate-fade-in text-left select-none max-w-xl">
               <div>
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">System Settings</h1>
-                <p className="text-xs text-zinc-500 mt-1">Manage system parameters, admin options, and security protocols.</p>
+                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Store Settings</h1>
+                <p className="text-xs text-zinc-500 mt-1">Manage store name, WhatsApp support number, and UPI payment QR details.</p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* Store Profile settings */}
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-6 shadow-xs">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800 mb-4 border-b border-zinc-100 pb-2 flex items-center gap-1.5"><Gear className="w-4 h-4" /> Store Configurations</h3>
-                  <div className="space-y-4 text-xs">
-                    <div>
-                      <label className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">Store Name</label>
-                      <input 
-                        type="text" 
-                        value={storeSettings.store_name} 
-                        onChange={(e) => setStoreSettings({ ...storeSettings, store_name: e.target.value })}
-                        className="w-full bg-[#FAFAFA] border border-[#E5E5E5] rounded-lg px-3 py-2 text-zinc-800 font-semibold focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none transition" 
-                      />
-                    </div>
-                    <div>
-                      <label className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">WhatsApp Customer Support</label>
-                      <input 
-                        type="text" 
-                        value={storeSettings.whatsapp_support} 
-                        onChange={(e) => setStoreSettings({ ...storeSettings, whatsapp_support: e.target.value })}
-                        className="w-full bg-[#FAFAFA] border border-[#E5E5E5] rounded-lg px-3 py-2 text-zinc-800 font-semibold focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none transition" 
-                      />
-                    </div>
-                    <div>
-                      <label className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">UPI Payment Address</label>
-                      <input 
-                        type="text" 
-                        value={storeSettings.upi_id} 
-                        onChange={(e) => setStoreSettings({ ...storeSettings, upi_id: e.target.value })}
-                        className="w-full bg-[#FAFAFA] border border-[#E5E5E5] rounded-lg px-3 py-2 text-zinc-800 font-mono focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none transition" 
-                      />
-                    </div>
-                    
-                    {/* QR Code Upload */}
-                    <div>
-                      <span className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">UPI Payment QR Code</span>
-                      
-                      {storeSettings.upi_qr_url ? (
-                        <div className="space-y-2 text-left">
-                          <img 
-                            src={storeSettings.upi_qr_url} 
-                            alt="UPI QR Code Preview" 
-                            className="w-32 h-32 object-contain border border-[#E5E5E5] rounded-lg p-1 bg-white" 
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setStoreSettings({ ...storeSettings, upi_qr_url: "" })}
-                            className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-lg text-[9px] uppercase tracking-wider transition cursor-pointer border border-red-100"
-                          >
-                            Delete QR Code
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-2">
-                          <input 
-                            type="file" 
-                            accept="image/*" 
-                            onChange={(e) => {
-                              const file = e.target.files[0];
-                              if (file) {
-                                  if (file.size > 200 * 1024) {
-                                    toast.error("QR Code image must be smaller than 200KB");
-                                    return;
-                                  }
-                                  const reader = new FileReader();
-                                  reader.onloadend = () => {
-                                    setStoreSettings({ ...storeSettings, upi_qr_url: reader.result });
-                                  };
-                                  reader.readAsDataURL(file);
-                              }
-                            }}
-                            className="w-full text-zinc-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[10px] file:font-black file:uppercase file:bg-zinc-100 file:text-zinc-700 hover:file:bg-zinc-200 transition cursor-pointer text-[10px]" 
-                          />
-                          <span className="text-[10px] text-zinc-400">Supported formats: JPG, PNG. Max size 200KB.</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={settingsLoading}
-                      onClick={handleSaveSettings}
-                      className="w-full py-2 bg-[#E10600] hover:bg-[#C80500] disabled:opacity-50 text-white font-bold rounded-lg uppercase tracking-wider text-[10px] transition cursor-pointer flex items-center justify-center min-h-[36px]"
-                    >
-                      {settingsLoading ? "Saving..." : "Save Configurations"}
-                    </button>
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl p-6 shadow-xs">
+                <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800 mb-4 border-b border-zinc-100 pb-2">
+                  Store Configurations
+                </h3>
+                <div className="space-y-4 text-xs">
+                  <div>
+                    <label className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">Store Name</label>
+                    <input 
+                      type="text" 
+                      value={storeSettings.store_name} 
+                      onChange={(e) => setStoreSettings({ ...storeSettings, store_name: e.target.value })}
+                      className="w-full bg-[#FAFAFA] border border-[#E5E5E5] rounded-lg px-3 py-2 text-zinc-800 font-semibold focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none transition" 
+                    />
                   </div>
-                </div>
-
-                {/* API Info settings */}
-                <div className="bg-white border border-[#E5E5E5] rounded-[16px] p-6 shadow-xs">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-zinc-800 mb-4 border-b border-zinc-100 pb-2 flex items-center gap-1.5"><Info className="w-4 h-4" /> Environment parameters</h3>
-                  <div className="space-y-3.5 text-xs">
-                    <div>
-                      <span className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1">Server Endpoint URL</span>
-                      <div className="flex items-center gap-1.5 font-mono select-all bg-zinc-50 px-2.5 py-1.5 rounded-lg border border-zinc-200/50 break-all text-left">
-                        <span className="flex-1">{API}</span>
+                  <div>
+                    <label className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">WhatsApp Customer Support</label>
+                    <input 
+                      type="text" 
+                      value={storeSettings.whatsapp_support} 
+                      onChange={(e) => setStoreSettings({ ...storeSettings, whatsapp_support: e.target.value })}
+                      className="w-full bg-[#FAFAFA] border border-[#E5E5E5] rounded-lg px-3 py-2 text-zinc-800 font-semibold focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none transition" 
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">UPI Payment Address</label>
+                    <input 
+                      type="text" 
+                      value={storeSettings.upi_id} 
+                      onChange={(e) => setStoreSettings({ ...storeSettings, upi_id: e.target.value })}
+                      className="w-full bg-[#FAFAFA] border border-[#E5E5E5] rounded-lg px-3 py-2 text-zinc-800 font-mono focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none transition" 
+                    />
+                  </div>
+                  
+                  {/* QR Code Upload */}
+                  <div>
+                    <span className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1.5">UPI Payment QR Code</span>
+                    
+                    {storeSettings.upi_qr_url ? (
+                      <div className="space-y-2 text-left">
+                        <img 
+                          src={storeSettings.upi_qr_url} 
+                          alt="UPI QR Code Preview" 
+                          className="w-32 h-32 object-contain border border-[#E5E5E5] rounded-lg p-1 bg-white" 
+                        />
                         <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(API);
-                            toast.success("API Endpoint URL copied!");
-                          }}
-                          className="p-1 hover:bg-zinc-200 rounded text-zinc-500 hover:text-zinc-800 shrink-0 transition"
-                          title="Copy API URL"
+                          type="button"
+                          onClick={() => setStoreSettings({ ...storeSettings, upi_qr_url: "" })}
+                          className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-lg text-[9px] uppercase tracking-wider transition cursor-pointer border border-red-100"
                         >
-                          <Copy className="w-3.5 h-3.5" />
+                          Delete QR Code
                         </button>
                       </div>
-                    </div>
-                    <div>
-                      <span className="text-zinc-400 uppercase font-bold tracking-wider text-[9px] block mb-1">System Status</span>
-                      <span className="text-emerald-600 font-bold uppercase text-[10px] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
-                        Operational & Secure
-                      </span>
-                    </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <input 
+                          type="file" 
+                          accept="image/*" 
+                          onChange={(e) => {
+                            const file = e.target.files[0];
+                            if (file) {
+                                if (file.size > 200 * 1024) {
+                                  toast.error("QR Code image must be smaller than 200KB");
+                                  return;
+                                }
+                                const reader = new FileReader();
+                                reader.onloadend = () => {
+                                  setStoreSettings({ ...storeSettings, upi_qr_url: reader.result });
+                                };
+                                reader.readAsDataURL(file);
+                            }
+                          }}
+                          className="w-full text-zinc-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[10px] file:font-black file:uppercase file:bg-zinc-100 file:text-zinc-700 hover:file:bg-zinc-200 transition cursor-pointer text-[10px]" 
+                        />
+                        <span className="text-[10px] text-zinc-400">Supported formats: JPG, PNG. Max size 200KB.</span>
+                      </div>
+                    )}
                   </div>
-                </div>
 
+                  <button
+                    type="button"
+                    disabled={settingsLoading}
+                    onClick={handleSaveSettings}
+                    className="w-full py-2.5 bg-[#E10600] hover:bg-[#C80500] disabled:opacity-50 text-white font-bold rounded-lg uppercase tracking-wider text-xs transition cursor-pointer flex items-center justify-center min-h-[40px]"
+                  >
+                    {settingsLoading ? "Saving..." : "Save Configurations"}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -3940,264 +3633,6 @@ const Admin = () => {
             </div>
           )}
 
-          {/* 13. ADMIN USERS */}
-          {activeTab === "admins" && (
-            <div className="space-y-6 animate-fade-in text-left">
-              <div>
-                <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Console Administrators</h1>
-                <p className="text-xs text-zinc-500 mt-1">Review active store managers with administrative privileges.</p>
-              </div>
-
-              {loadingUsers ? (
-                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-16 flex justify-center items-center shadow-xs">
-                  <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
-                </div>
-              ) : adminUsers.length === 0 ? (
-                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-12 text-center select-none text-zinc-400 text-xs shadow-xs">
-                  No admin accounts configured.
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {/* Desktop/Tablet Table */}
-                  <div className="hidden md:block bg-white border border-[#E5E5E5] rounded-2xl overflow-hidden shadow-xs">
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
-                        <thead>
-                          <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                            <th className="py-3.5 px-6">Name</th>
-                            <th className="py-3.5 px-6">Email Address</th>
-                            <th className="py-3.5 px-6">Permission Role</th>
-                            <th className="py-3.5 px-6">Created Date</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-100">
-                          {adminUsers.map(adm => (
-                            <tr key={adm.id} className="hover:bg-zinc-50/50 transition duration-150">
-                              <td className="py-4 px-6 font-bold text-zinc-800">{adm.full_name || "Verified Customer"}</td>
-                              <td className="py-4 px-6 text-zinc-600 font-medium">{adm.email}</td>
-                              <td className="py-4 px-6 text-[#E10600] font-black uppercase tracking-wider text-[10px]">
-                                {adm.role || "admin"}
-                              </td>
-                              <td className="py-4 px-6 text-zinc-500 font-medium">
-                                {adm.created_at ? new Date(adm.created_at).toLocaleDateString() : "Not specified"}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Mobile Cards Layout */}
-                  <div className="flex flex-col gap-3.5 md:hidden">
-                    {adminUsers.map(adm => (
-                      <div key={adm.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs text-xs text-left space-y-3">
-                        <div className="flex items-start justify-between gap-2 border-b border-[#F0F0F0] pb-2.5">
-                          <div className="min-w-0">
-                            <h4 className="font-bold text-zinc-950 text-sm leading-tight truncate">{adm.full_name || "Verified Customer"}</h4>
-                            <span className="text-[10px] text-zinc-400 font-mono mt-0.5 block truncate">{adm.email}</span>
-                          </div>
-                          <span className="text-[#E10600] font-black uppercase tracking-wider text-[9px] bg-red-50 border border-red-100 px-2.5 py-0.5 rounded-full shrink-0">
-                            {adm.role || "admin"}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 text-[11px] bg-zinc-50 border border-zinc-100 rounded-xl p-2.5">
-                          <div>
-                            <span className="text-zinc-400 font-bold uppercase text-[9px] block">Role</span>
-                            <span className="font-extrabold text-zinc-800 uppercase tracking-wider text-[10px]">{adm.role || "Admin"}</span>
-                          </div>
-                          <div>
-                            <span className="text-zinc-400 font-bold uppercase text-[9px] block">Created Date</span>
-                            <span className="font-semibold text-zinc-700 text-[10px]">{adm.created_at ? new Date(adm.created_at).toLocaleDateString() : "Not specified"}</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 14. HOMEPAGE BANNERS */}
-          {activeTab === "banners" && (
-            <div className="space-y-6 animate-fade-in text-left">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
-                <div>
-                  <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">Homepage Banners</h1>
-                  <p className="text-xs text-zinc-500 mt-1">Manage homepage carousel slides and promo cards.</p>
-                </div>
-                <button
-                  onClick={() => {
-                    const bannersCat = categories.find(c => c.name.toLowerCase() === "banners");
-                    setEditingGame(null);
-                    setGameFormData({
-                      title: '',
-                      description: '',
-                      steam_price: '',
-                      price: '0',
-                      category_id: bannersCat?.id?.toString() || '',
-                      platform: 'Steam',
-                      image_url: '',
-                      is_new: false,
-                      is_bundle: false,
-                      in_stock: true,
-                      display_order: '1',
-                      is_structured: false,
-                      overview: '',
-                      story: '',
-                      gameplay: '',
-                      features: ['']
-                    });
-                    setShowGameModal(true);
-                  }}
-                  className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-transform hover:scale-102 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" /> Add Banner
-                </button>
-              </div>
-
-              {loadingGames ? (
-                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-16 flex justify-center items-center shadow-xs">
-                  <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
-                </div>
-              ) : (() => {
-                const bannerGames = games.filter(g => 
-                  g.categories?.name?.toLowerCase() === "banners" || 
-                  g.categories?.name?.toLowerCase() === "promo banners"
-                );
-
-                if (bannerGames.length === 0) {
-                  return (
-                    <div className="bg-white border border-[#E5E5E5] rounded-2xl p-12 text-center select-none text-zinc-400 text-xs shadow-xs">
-                      No custom homepage banners or promo cards uploaded yet.
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="space-y-4">
-                    {/* Desktop/Tablet Table */}
-                    <div className="hidden md:block bg-white border border-[#E5E5E5] rounded-2xl overflow-hidden shadow-xs">
-                      <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
-                          <thead>
-                            <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
-                              <th className="py-3.5 px-6">Image</th>
-                              <th className="py-3.5 px-6">Banner Name</th>
-                              <th className="py-3.5 px-6">Banner Type</th>
-                              <th className="py-3.5 px-6">Target Redirect Link</th>
-                              <th className="py-3.5 px-6">Priority</th>
-                              <th className="py-3.5 px-6 text-center">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-zinc-100">
-                            {bannerGames.map(game => (
-                              <tr key={game.id} className="hover:bg-zinc-50/50 transition duration-150">
-                                <td className="py-4 px-6 shrink-0 select-none">
-                                  <img src={game.image_url} alt="" className="w-16 h-10 object-cover rounded-lg bg-zinc-100 border border-zinc-200/50" />
-                                </td>
-                                <td className="py-4 px-6">
-                                  <span className="font-bold text-zinc-800 text-sm block">{game.title}</span>
-                                </td>
-                                <td className="py-4 px-6">
-                                  <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                                    game.categories?.name?.toLowerCase() === "banners" 
-                                      ? "bg-red-50 text-[#E10600] border border-red-100" 
-                                      : "bg-blue-50 text-blue-600 border border-blue-100"
-                                  }`}>
-                                    {game.categories?.name?.toLowerCase() === "banners" ? "Hero Carousel" : "Promo Grid"}
-                                  </span>
-                                </td>
-                                <td className="py-4 px-6 font-mono text-zinc-500 text-xs break-all">
-                                  {game.description || <span className="text-zinc-300 italic">None (Defaults to product page)</span>}
-                                </td>
-                                <td className="py-4 px-6 text-zinc-600 font-bold text-xs">
-                                  {game.display_order ?? 0}
-                                </td>
-                                <td className="py-4 px-6 text-center">
-                                  <div className="flex justify-center items-center gap-2">
-                                    <button 
-                                      onClick={() => handleEditGame(game)}
-                                      className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition"
-                                      title="Edit banner"
-                                      aria-label="Edit banner"
-                                    >
-                                      <PencilSimple className="w-4 h-4" />
-                                    </button>
-                                    <button 
-                                      onClick={() => handleDeleteGame(game.id)}
-                                      className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition"
-                                      title="Delete banner"
-                                      aria-label="Delete banner"
-                                    >
-                                      <Trash className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    {/* Mobile Cards Layout */}
-                    <div className="flex flex-col gap-3.5 md:hidden">
-                      {bannerGames.map(game => (
-                        <div key={game.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs text-xs text-left space-y-3">
-                          <div className="flex items-start gap-3">
-                            <img 
-                              src={game.image_url} 
-                              alt="" 
-                              className="w-20 h-14 object-cover rounded-xl bg-zinc-100 border border-zinc-200/60 shrink-0" 
-                            />
-                            <div className="flex-1 min-w-0">
-                              <h4 className="font-black text-zinc-950 text-sm leading-tight line-clamp-2">{game.title}</h4>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                                  game.categories?.name?.toLowerCase() === "banners" 
-                                    ? "bg-red-50 text-[#E10600] border border-red-100" 
-                                    : "bg-blue-50 text-blue-600 border border-blue-100"
-                                }`}>
-                                  {game.categories?.name?.toLowerCase() === "banners" ? "Hero Carousel" : "Promo Grid"}
-                                </span>
-                                <span className="text-[10px] text-zinc-500 font-bold bg-zinc-100 px-2 py-0.5 rounded-md">Priority #{game.display_order ?? 0}</span>
-                              </div>
-                            </div>
-                          </div>
-                          
-                          <div className="bg-zinc-50 border border-zinc-100 rounded-xl p-2.5">
-                            <span className="text-zinc-400 font-bold uppercase text-[9px] block mb-0.5">Target Redirect Link</span>
-                            <span className="font-mono text-zinc-800 text-[11px] break-all">{game.description || <span className="text-zinc-400 italic">None (Defaults to product page)</span>}</span>
-                          </div>
-                          
-                          <div className="flex justify-end gap-2 pt-1 border-t border-[#F0F0F0]">
-                            <button 
-                              onClick={() => handleEditGame(game)}
-                              className="flex-1 py-2 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 font-bold rounded-xl transition border border-zinc-200/80 flex items-center justify-center gap-1.5 cursor-pointer text-xs"
-                              title="Edit banner"
-                            >
-                              <PencilSimple className="w-4 h-4" /> Edit
-                            </button>
-                            <button 
-                              onClick={() => handleDeleteGame(game.id)}
-                              className="p-2 bg-red-50/50 hover:bg-red-50 text-red-600 font-bold rounded-xl transition border border-red-100 flex items-center justify-center cursor-pointer"
-                              title="Delete banner"
-                              aria-label="Delete banner"
-                            >
-                              <Trash className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-          )}
-
         </main>
       </div>
 
@@ -4223,7 +3658,7 @@ const Admin = () => {
             {/* Modal Header */}
             <div className="px-5 py-4 border-b border-[#E5E5E5] flex justify-between items-center bg-zinc-50 text-left shrink-0">
               <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-800">
-                {editingGame ? "Edit Catalog Item" : "Create Catalog Item"}
+                {editingGame ? "Edit Game" : gameFormData.is_bundle ? "Create Combo Pack" : "Add New Game"}
               </h3>
               <button onClick={() => setShowGameModal(false)} className="p-1 hover:bg-zinc-200 rounded-lg transition text-zinc-500 hover:text-zinc-800">
                 <X className="w-4 h-4" />
@@ -4234,60 +3669,50 @@ const Admin = () => {
             <form onSubmit={handleSubmitGame} className="flex-1 overflow-y-auto p-5 space-y-4 text-left text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 
-                {/* 1. PLATFORM & ACCOUNT TYPE (Platform-First Architecture) */}
-                {(() => {
-                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id?.toString());
-                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
-                  
-                  if (isBanner) return null;
-
-                  return (
-                    <div className="sm:col-span-2 bg-zinc-50 border border-zinc-200/80 rounded-2xl p-4 space-y-3">
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="text-zinc-600 font-black uppercase text-[10px] tracking-wider block">1. Platform *</label>
-                          <span className="text-[10px] text-zinc-400 font-semibold">10 Platforms Registered</span>
-                        </div>
-                        <select
-                          required
-                          value={gameFormData.platform_id || ""}
-                          onChange={(e) => {
-                            const selectedId = e.target.value;
-                            const matched = platforms.find(p => p.id === selectedId);
-                            setGameFormData({ 
-                              ...gameFormData, 
-                              platform_id: selectedId,
-                              platform: matched ? matched.name : "Steam"
-                            });
-                          }}
-                          className="w-full h-11 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-xl px-3.5 text-zinc-900 bg-white font-bold uppercase tracking-wider transition shadow-2xs"
-                        >
-                          <option value="" disabled>Select Target Platform</option>
-                          {platforms.map(p => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} {p.is_locked ? "(Locked Platform)" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {/* Read-Only Derived Account Type & Delivery Spec */}
-                      <div className="bg-white border border-zinc-200/60 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="text-zinc-400 font-bold uppercase text-[9px] tracking-wider">2. Product / Account Type:</span>
-                          <span className="font-extrabold text-zinc-900 uppercase tracking-wider text-[11px] bg-zinc-100 px-2 py-0.5 rounded">
-                            {gameFormData.platform ? getPlatformAccountType(gameFormData.platform) : "Account"}
-                          </span>
-                        </div>
-                        {gameFormData.platform && (
-                          <div className="flex items-center gap-1.5 text-zinc-500 text-[10px] font-medium">
-                            <PlatformBadge platform={gameFormData.platform} showName={true} className="scale-85 origin-left" />
-                          </div>
-                        )}
-                      </div>
+                {/* 1. PLATFORM & ACCOUNT TYPE */}
+                <div className="sm:col-span-2 bg-zinc-50 border border-zinc-200/80 rounded-2xl p-4 space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-zinc-600 font-black uppercase text-[10px] tracking-wider block">1. Platform *</label>
+                      <span className="text-[10px] text-zinc-400 font-semibold">{platforms.length} Platforms Registered</span>
                     </div>
-                  );
-                })()}
+                    <select
+                      required
+                      value={gameFormData.platform_id || ""}
+                      onChange={(e) => {
+                        const selectedId = e.target.value;
+                        const matched = platforms.find(p => p.id === selectedId);
+                        setGameFormData({ 
+                          ...gameFormData, 
+                          platform_id: selectedId,
+                          platform: matched ? matched.name : "Steam"
+                        });
+                      }}
+                      className="w-full h-11 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-xl px-3.5 text-zinc-900 bg-white font-bold uppercase tracking-wider transition shadow-2xs"
+                    >
+                      <option value="" disabled>Select Target Platform</option>
+                      {platforms.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} {p.is_locked ? "(Locked Platform)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="bg-white border border-zinc-200/60 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="text-zinc-400 font-bold uppercase text-[9px] tracking-wider">2. Account Type:</span>
+                      <span className="font-extrabold text-zinc-900 uppercase tracking-wider text-[11px] bg-zinc-100 px-2 py-0.5 rounded">
+                        {gameFormData.platform ? getPlatformAccountType(gameFormData.platform) : "Account"}
+                      </span>
+                    </div>
+                    {gameFormData.platform && (
+                      <div className="flex items-center gap-1.5 text-zinc-500 text-[10px] font-medium">
+                        <PlatformBadge platform={gameFormData.platform} showName={true} className="scale-85 origin-left" />
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 {/* 2. Category / Genre */}
                 <div className="sm:col-span-2">
@@ -4298,86 +3723,67 @@ const Admin = () => {
                     onChange={(e) => setGameFormData({ ...gameFormData, category_id: e.target.value })}
                     className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 bg-white font-bold uppercase tracking-wider transition"
                   >
-                    {categories
-                      .filter(c => {
-                        const isBannerCat = c.name.toLowerCase() === "banners" || c.name.toLowerCase() === "promo banners";
-                        return activeTab === "banners" ? isBannerCat : !isBannerCat;
-                      })
-                      .map(c => (
-                        <option key={c.id} value={c.id.toString()}>{c.name}</option>
-                      ))
-                    }
+                    <option value="" disabled>Select Category</option>
+                    {regularCategories.map(c => (
+                      <option key={c.id} value={c.id.toString()}>{c.name}</option>
+                    ))}
                   </select>
                 </div>
 
                 {/* 3. Game Title */}
                 <div className="sm:col-span-2">
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">
-                    {(() => {
-                      const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id?.toString());
-                      const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
-                      return isBanner ? "Banner Title / Name (For Admin Identification) *" : "Game Title *";
-                    })()}
-                  </label>
+                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Game Title *</label>
                   <input
                     type="text"
                     required
                     value={gameFormData.title}
                     onChange={(e) => setGameFormData({ ...gameFormData, title: e.target.value })}
                     className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                    placeholder={(() => {
-                      const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id?.toString());
-                      const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
-                      return isBanner ? "e.g. Slide 1 Summer Deals" : "Grand Theft Auto V";
-                    })()}
+                    placeholder={gameFormData.is_bundle ? "e.g. Ultimate Action Combo Pack" : "Grand Theft Auto V"}
                   />
                 </div>
 
                 {/* 4. Pricing (Sale Price & Steam Price) */}
-                {(() => {
-                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id?.toString());
-                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
-                  
-                  if (isBanner) return null;
+                <div>
+                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Sale Price (₹) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    required
+                    value={gameFormData.price}
+                    onChange={(e) => setGameFormData({ ...gameFormData, price: e.target.value })}
+                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
+                    placeholder="99.00"
+                  />
+                </div>
 
-                  return (
-                    <>
-                      <div>
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Sale Price (₹) *</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          required
-                          value={gameFormData.price}
-                          onChange={(e) => setGameFormData({ ...gameFormData, price: e.target.value })}
-                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
-                          placeholder="99.00"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">
-                          {gameFormData.is_bundle
-                            ? "Original Price (₹) [Optional — Leave Blank for Sales Only]"
-                            : "Steam Price / MRP (₹) [Optional]"}
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={gameFormData.steam_price}
-                          onChange={(e) => setGameFormData({ ...gameFormData, steam_price: e.target.value })}
-                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
-                          placeholder={gameFormData.is_bundle ? "Leave blank for no original price" : "999.00"}
-                        />
-                      </div>
-                    </>
-                  );
-                })()}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-zinc-400 font-bold uppercase text-[9px] block">
+                      {gameFormData.is_bundle ? "Original Price (₹)" : "Steam / MRP Price (₹)"}
+                    </label>
+                    {parseFloat(gameFormData.steam_price) > parseFloat(gameFormData.price) && parseFloat(gameFormData.price) > 0 && (
+                      <span className="text-[10px] font-black text-[#E10600]">
+                        -{Math.round(((parseFloat(gameFormData.steam_price) - parseFloat(gameFormData.price)) / parseFloat(gameFormData.steam_price)) * 100)}% Today's Deal
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={gameFormData.steam_price}
+                    onChange={(e) => setGameFormData({ ...gameFormData, steam_price: e.target.value })}
+                    className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
+                    placeholder={gameFormData.is_bundle ? "Optional original price" : "999.00 (shows in Today's Deals)"}
+                  />
+                </div>
 
                 {/* 5. Display Priority */}
                 <div>
                   <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">
-                    Display Priority <span className="text-zinc-300 normal-case font-medium">(1 = top priority)</span>
+                    Display Priority <span className="text-zinc-300 normal-case font-medium">(fallback order)</span>
                   </label>
                   <input
                     type="number"
@@ -4386,13 +3792,13 @@ const Admin = () => {
                     value={gameFormData.display_order}
                     onChange={(e) => setGameFormData({ ...gameFormData, display_order: e.target.value })}
                     className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
-                    placeholder="e.g. 1 = first, 50 = popular"
+                    placeholder="e.g. 1 = first, 50 = default"
                   />
                 </div>
 
-                {/* 6. Cover Image */}
-                <div className="sm:col-span-2">
-                  <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Cover Image</label>
+                {/* 6. Cover Image + Live Preview */}
+                <div className="sm:col-span-2 space-y-2">
+                  <label className="text-zinc-400 font-bold uppercase text-[9px] block">Cover Image</label>
                   <div className="flex gap-2">
                     <input
                       type="text"
@@ -4412,216 +3818,196 @@ const Admin = () => {
                       />
                     </label>
                   </div>
-                  {uploadingImage && <span className="text-[10px] text-[#E10600] font-bold mt-1 block">Uploading image...</span>}
+                  {uploadingImage && <span className="text-[10px] text-[#E10600] font-bold block">Uploading image...</span>}
+                  {gameFormData.image_url && (
+                    <div className="flex items-center gap-3 p-2 bg-zinc-50 border border-zinc-200 rounded-lg">
+                      <img
+                        src={gameFormData.image_url}
+                        alt="Cover preview"
+                        className="w-20 h-12 object-cover rounded bg-zinc-200 shrink-0"
+                        onError={(e) => { e.currentTarget.style.display = "none"; }}
+                      />
+                      <span className="text-[10px] text-zinc-500 font-medium truncate">Image preview loaded</span>
+                    </div>
+                  )}
                 </div>
 
-                {/* 7. Stock Checkboxes */}
-                {(() => {
-                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id?.toString());
-                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
+                {/* 7. Stock & Home Section Checkboxes */}
+                <div className="sm:col-span-2 flex flex-wrap gap-5 select-none border border-zinc-100 p-3 rounded-xl bg-zinc-50/50">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input 
+                      type="checkbox"
+                      checked={gameFormData.in_stock}
+                      onChange={(e) => setGameFormData({ ...gameFormData, in_stock: e.target.checked })}
+                      className="w-4 h-4 accent-[#E10600]"
+                    />
+                    <span className="font-bold text-zinc-700">In Stock</span>
+                  </label>
                   
-                  if (isBanner) return null;
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input 
+                      type="checkbox"
+                      checked={gameFormData.is_new}
+                      onChange={(e) => setGameFormData({ ...gameFormData, is_new: e.target.checked })}
+                      className="w-4 h-4 accent-[#E10600]"
+                    />
+                    <span className="font-bold text-zinc-700">Show in Latest Games</span>
+                  </label>
 
-                  return (
-                    <div className="sm:col-span-2 flex flex-wrap gap-5 select-none border border-zinc-100 p-3 rounded-xl bg-zinc-50/50">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input 
-                          type="checkbox"
-                          checked={gameFormData.in_stock}
-                          onChange={(e) => setGameFormData({ ...gameFormData, in_stock: e.target.checked })}
-                          className="w-4 h-4 accent-[#E10600]"
-                        />
-                        <span className="font-bold text-zinc-700">In Stock Status</span>
-                      </label>
-                      
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input 
-                          type="checkbox"
-                          checked={gameFormData.is_new}
-                          onChange={(e) => setGameFormData({ ...gameFormData, is_new: e.target.checked })}
-                          className="w-4 h-4 accent-[#E10600]"
-                        />
-                        <span className="font-bold text-zinc-700">New Release Badge</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input 
-                          type="checkbox"
-                          checked={gameFormData.is_bundle}
-                          onChange={(e) => setGameFormData({ ...gameFormData, is_bundle: e.target.checked })}
-                          className="w-4 h-4 accent-[#E10600]"
-                        />
-                        <span className="font-bold text-zinc-700">Bundle Offer</span>
-                      </label>
-                    </div>
-                  );
-                })()}
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input 
+                      type="checkbox"
+                      checked={gameFormData.is_bundle}
+                      onChange={(e) => setGameFormData({ ...gameFormData, is_bundle: e.target.checked })}
+                      className="w-4 h-4 accent-[#E10600]"
+                    />
+                    <span className="font-bold text-zinc-700">Combo Pack</span>
+                  </label>
+                </div>
 
                 {/* 8. Description (Simple or Structured) */}
-                {(() => {
-                  const selectedCat = categories.find(c => c.id.toString() === gameFormData.category_id?.toString());
-                  const isBanner = selectedCat && (selectedCat.name.toLowerCase() === "banners" || selectedCat.name.toLowerCase() === "promo banners");
-                  
-                  if (isBanner) {
-                    return (
-                      <div className="sm:col-span-2">
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Target Redirect Link (Optional)</label>
-                        <input
-                          type="text"
-                          value={gameFormData.description || ""}
-                          onChange={(e) => setGameFormData({ ...gameFormData, description: e.target.value })}
-                          className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                          placeholder="e.g. /games?platform=Steam or /game/[id] or custom link"
+                <div className="sm:col-span-2 space-y-3">
+                  <div className="flex items-center justify-between bg-zinc-50 border border-[#E5E5E5] p-3 rounded-xl select-none">
+                    <div>
+                      <span className="text-zinc-700 font-bold block">Structured Description Details</span>
+                      <span className="text-zinc-400 text-[10px] block font-medium">Write detailed Overview, Story, Gameplay, and Key Features</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setGameFormData({ ...gameFormData, is_structured: !gameFormData.is_structured })}
+                      className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-1 shrink-0 ${gameFormData.is_structured ? 'bg-[#E10600]' : 'bg-zinc-300'}`}
+                    >
+                      <div className={`w-4 h-4 bg-white rounded-full shadow-md transform transition-transform ${gameFormData.is_structured ? 'translate-x-5' : 'translate-x-0'}`} />
+                    </button>
+                  </div>
+
+                  {!gameFormData.is_structured ? (
+                    <div>
+                      <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Simple Description</label>
+                      <textarea
+                        value={gameFormData.description}
+                        onChange={(e) => setGameFormData({ ...gameFormData, description: e.target.value })}
+                        className="w-full h-24 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                        placeholder="Game summary details..."
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-3 bg-zinc-50/50 border border-[#E5E5E5] p-4 rounded-xl">
+                      <div>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Overview (Intro) *</label>
+                        <textarea
+                          required={gameFormData.is_structured}
+                          value={gameFormData.overview}
+                          onChange={(e) => setGameFormData({ ...gameFormData, overview: e.target.value })}
+                          className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                          placeholder="Brief 2-4 sentences explaining what the game is..."
                         />
                       </div>
-                    );
-                  }
-
-                  return (
-                    <div className="sm:col-span-2 space-y-3">
-                      <div className="flex items-center justify-between bg-zinc-50 border border-[#E5E5E5] p-3 rounded-xl select-none">
-                        <div>
-                          <span className="text-zinc-700 font-bold block">Structured Description Details</span>
-                          <span className="text-zinc-400 text-[10px] block font-medium">Write detailed Overview, Story, Gameplay, and Key Features</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setGameFormData({ ...gameFormData, is_structured: !gameFormData.is_structured })}
-                          className={`w-11 h-6 rounded-full transition-colors relative flex items-center px-1 shrink-0 ${gameFormData.is_structured ? 'bg-[#E10600]' : 'bg-zinc-300'}`}
-                        >
-                          <div className={`w-4 h-4 bg-white rounded-full shadow-md transform transition-transform ${gameFormData.is_structured ? 'translate-x-5' : 'translate-x-0'}`} />
-                        </button>
+                      
+                      <div>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Story & Setting</label>
+                        <textarea
+                          value={gameFormData.story}
+                          onChange={(e) => setGameFormData({ ...gameFormData, story: e.target.value })}
+                          className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                          placeholder="Explain the game's world, setting, and basic premise..."
+                        />
                       </div>
 
-                      {!gameFormData.is_structured ? (
-                        <div>
-                          <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Simple Description</label>
-                          <textarea
-                            value={gameFormData.description}
-                            onChange={(e) => setGameFormData({ ...gameFormData, description: e.target.value })}
-                            className="w-full h-24 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                            placeholder="Game summary details..."
-                          />
+                      <div>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Gameplay Experience</label>
+                        <textarea
+                          value={gameFormData.gameplay}
+                          onChange={(e) => setGameFormData({ ...gameFormData, gameplay: e.target.value })}
+                          className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                          placeholder="Explain the core gameplay loop and mechanics..."
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-zinc-400 font-bold uppercase text-[9px] block">Key Features</label>
+                          <button
+                            type="button"
+                            onClick={() => setGameFormData({ ...gameFormData, features: [...gameFormData.features, ''] })}
+                            className="text-[10px] font-bold text-[#E10600] hover:text-[#C10500] uppercase tracking-wider transition"
+                          >
+                            + Add Feature
+                          </button>
                         </div>
-                      ) : (
-                        <div className="space-y-3 bg-zinc-50/50 border border-[#E5E5E5] p-4 rounded-xl">
+                        
+                        <div className="space-y-2">
+                          {gameFormData.features.map((feature, idx) => (
+                            <div key={idx} className="flex gap-2">
+                              <input
+                                type="text"
+                                value={feature}
+                                onChange={(e) => {
+                                  const updated = [...gameFormData.features];
+                                  updated[idx] = e.target.value;
+                                  setGameFormData({ ...gameFormData, features: updated });
+                                }}
+                                className="flex-1 h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                                placeholder={`Feature #${idx + 1}`}
+                              />
+                              {gameFormData.features.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = gameFormData.features.filter((_, i) => i !== idx);
+                                    setGameFormData({ ...gameFormData, features: updated });
+                                  }}
+                                  className="px-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-500 rounded-lg text-[10px] font-bold transition uppercase"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {(gameFormData.is_bundle || gameFormData.account_note || gameFormData.included_games_text) && (
+                        <div className="space-y-3 pt-3 border-t border-zinc-200">
                           <div>
-                            <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Overview (Intro) *</label>
-                            <textarea
-                              required={gameFormData.is_structured}
-                              value={gameFormData.overview}
-                              onChange={(e) => setGameFormData({ ...gameFormData, overview: e.target.value })}
-                              className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                              placeholder="Brief 2-4 sentences explaining what the game is..."
+                            <label className="text-zinc-500 font-bold uppercase text-[9px] block mb-1">
+                              Single Steam Account Delivery Note (Combo Pack)
+                            </label>
+                            <input
+                              type="text"
+                              value={gameFormData.account_note}
+                              onChange={(e) => setGameFormData({ ...gameFormData, account_note: e.target.value })}
+                              className="w-full h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                              placeholder="e.g. All included games are provided in ONE single Steam account."
                             />
                           </div>
-                          
-                          <div>
-                            <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Story & Setting</label>
-                            <textarea
-                              value={gameFormData.story}
-                              onChange={(e) => setGameFormData({ ...gameFormData, story: e.target.value })}
-                              className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                              placeholder="Explain the game's world, setting, and basic premise..."
-                            />
-                          </div>
 
                           <div>
-                            <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Gameplay Experience</label>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-zinc-500 font-bold uppercase text-[9px] block">
+                                Included Combo Games (One game per line; start tier headers with ##)
+                              </label>
+                              <span className="text-[10px] font-bold text-[#E10600]">
+                                {gameFormData.included_games_text
+                                  ? gameFormData.included_games_text
+                                      .split(/\r?\n/)
+                                      .filter(l => l.trim() && !l.trim().startsWith('##')).length
+                                  : 0}{" "}
+                                games
+                              </span>
+                            </div>
                             <textarea
-                              value={gameFormData.gameplay}
-                              onChange={(e) => setGameFormData({ ...gameFormData, gameplay: e.target.value })}
-                              className="w-full h-20 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                              placeholder="Explain the core gameplay loop and mechanics..."
+                              value={gameFormData.included_games_text}
+                              onChange={(e) => setGameFormData({ ...gameFormData, included_games_text: e.target.value })}
+                              className="w-full h-40 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-xs text-zinc-800 placeholder-zinc-400 bg-white font-mono transition"
+                              placeholder={"## S-Tier – Top Blockbusters\nRed Dead Redemption 2\nGrand Theft Auto V"}
                             />
                           </div>
-
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                              <label className="text-zinc-400 font-bold uppercase text-[9px] block">Key Features</label>
-                              <button
-                                type="button"
-                                onClick={() => setGameFormData({ ...gameFormData, features: [...gameFormData.features, ''] })}
-                                className="text-[10px] font-bold text-[#E10600] hover:text-[#C10500] uppercase tracking-wider transition"
-                              >
-                                + Add Feature
-                              </button>
-                            </div>
-                            
-                            <div className="space-y-2">
-                              {gameFormData.features.map((feature, idx) => (
-                                <div key={idx} className="flex gap-2">
-                                  <input
-                                    type="text"
-                                    value={feature}
-                                    onChange={(e) => {
-                                      const updated = [...gameFormData.features];
-                                      updated[idx] = e.target.value;
-                                      setGameFormData({ ...gameFormData, features: updated });
-                                    }}
-                                    className="flex-1 h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                                    placeholder={`Feature #${idx + 1}`}
-                                  />
-                                  {gameFormData.features.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const updated = gameFormData.features.filter((_, i) => i !== idx);
-                                        setGameFormData({ ...gameFormData, features: updated });
-                                      }}
-                                      className="px-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-500 rounded-lg text-[10px] font-bold transition uppercase"
-                                    >
-                                      Remove
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-
-                          {(gameFormData.is_bundle || gameFormData.account_note || gameFormData.included_games_text) && (
-                            <div className="space-y-3 pt-3 border-t border-zinc-200">
-                              <div>
-                                <label className="text-zinc-500 font-bold uppercase text-[9px] block mb-1">
-                                  Single Steam Account Delivery Note (Combo Pack)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={gameFormData.account_note}
-                                  onChange={(e) => setGameFormData({ ...gameFormData, account_note: e.target.value })}
-                                  className="w-full h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
-                                  placeholder="e.g. All included games are provided in ONE single Steam account."
-                                />
-                              </div>
-
-                              <div>
-                                <div className="flex items-center justify-between mb-1">
-                                  <label className="text-zinc-500 font-bold uppercase text-[9px] block">
-                                    Included Combo Games (One game per line; start tier headers with ##)
-                                  </label>
-                                  <span className="text-[10px] font-bold text-[#E10600]">
-                                    {gameFormData.included_games_text
-                                      ? gameFormData.included_games_text
-                                          .split(/\r?\n/)
-                                          .filter(l => l.trim() && !l.trim().startsWith('##')).length
-                                      : 0}{" "}
-                                    games
-                                  </span>
-                                </div>
-                                <textarea
-                                  value={gameFormData.included_games_text}
-                                  onChange={(e) => setGameFormData({ ...gameFormData, included_games_text: e.target.value })}
-                                  className="w-full h-40 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-xs text-zinc-800 placeholder-zinc-400 bg-white font-mono transition"
-                                  placeholder={"## S-Tier – Top Blockbusters\nRed Dead Redemption 2\nGrand Theft Auto V"}
-                                />
-                              </div>
-                            </div>
-                          )}
                         </div>
                       )}
                     </div>
-                  );
-                })()}
+                  )}
+                </div>
               </div>
 
               {/* Modal Actions */}
@@ -4637,7 +4023,7 @@ const Admin = () => {
                   type="submit"
                   className="px-5 py-2 bg-[#E10600] hover:bg-[#C80500] text-white rounded-lg font-bold uppercase tracking-wider cursor-pointer"
                 >
-                  Save Changes
+                  {editingGame ? "Save Changes" : "Create Item"}
                 </button>
               </div>
             </form>
@@ -4892,9 +4278,9 @@ const Admin = () => {
                   <button
                     disabled={orderActionLoading}
                     onClick={() => handleCancelOrder(selectedOrder.id)}
-                    className="w-full py-2 bg-red-50 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed text-[#DC2626] font-bold rounded-lg uppercase tracking-wider text-[10px] transition cursor-pointer flex items-center justify-center gap-1"
+                    className="w-full py-2 bg-red-50 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed text-[#DC2626] font-bold rounded-lg uppercase tracking-wider text-[10px] transition cursor-pointer"
                   >
-                    <Trash className="w-3.5 h-3.5" /> Cancel Order
+                    Cancel Order
                   </button>
                 </div>
               )}

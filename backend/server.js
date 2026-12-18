@@ -665,6 +665,67 @@ const getGamesCacheKey = (query) => {
   return `games:${serialized || "default"}`;
 };
 
+const CONFIRMED_ORDER_STATUSES = new Set([
+  "processing",
+  "delivery",
+  "delivered",
+  "completed",
+  "paid",
+]);
+
+/**
+ * Aggregates all-time and 30-day confirmed customer purchase counts and revenue per game.
+ */
+const getGamePurchaseMetrics = async () => {
+  const cached = getCache("games:purchase_metrics");
+  if (cached) return cached;
+
+  try {
+    const { data, error } = await supabase
+      .from("order_items")
+      .select("game_id, quantity, price, orders!inner(status, payment_status, created_at)");
+
+    if (error) {
+      console.warn("Purchase metrics query error:", error.message);
+      return {};
+    }
+
+    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const metrics = {};
+
+    (data || []).forEach((item) => {
+      if (!item?.game_id || !item?.orders) return;
+      const status = (item.orders.status || "").toLowerCase();
+      const payStatus = (item.orders.payment_status || "").toLowerCase();
+      if (status === "cancelled" || payStatus === "rejected") return;
+      const confirmed =
+        CONFIRMED_ORDER_STATUSES.has(status) ||
+        payStatus === "paid" ||
+        payStatus === "verified";
+      if (!confirmed) return;
+
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const rev = (Number(item.price) || 0) * qty;
+      const createdMs = new Date(item.orders.created_at || 0).getTime();
+
+      if (!metrics[item.game_id]) {
+        metrics[item.game_id] = { sales_count: 0, recent_sales_count: 0, sales_revenue: 0 };
+      }
+      metrics[item.game_id].sales_count += qty;
+      metrics[item.game_id].sales_revenue += rev;
+      if (createdMs >= thirtyDaysAgoMs) {
+        metrics[item.game_id].recent_sales_count += qty;
+      }
+    });
+
+    setCache("games:purchase_metrics", metrics, CACHE_DURATION);
+    return metrics;
+  } catch (err) {
+    console.warn("Purchase metrics error:", err.message);
+    return {};
+  }
+};
+
 app.get("/api/games", publicReadLimiter, async (req, res) => {
   try {
     const { page, limit, search, category, platform, product_type, maxPrice, minSteamPrice, sortBy, is_new, is_bundle, include_banners, include_locked, fields } = req.query;
@@ -677,13 +738,14 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
       return res.status(200).json(cached);
     }
 
-    // Parallelize banner category and unlocked platform lookups (reusing cached unlocked platforms if available)
+    // Parallelize banner category, unlocked platform lookups, and purchase metrics
     const cachedUnlocked = include_locked !== "true" ? getCache("platforms:unlocked") : null;
-    const [bannerCatsRes, unlockedPlatsRes] = await Promise.all([
+    const [bannerCatsRes, unlockedPlatsRes, purchaseMetrics] = await Promise.all([
       supabase.from("categories").select("id").in("name", ["Banners", "Promo Banners"]),
       include_locked !== "true" && !cachedUnlocked
         ? supabase.from("platforms").select("*").eq("is_active", true).eq("is_locked", false)
         : Promise.resolve({ data: cachedUnlocked, error: null }),
+      getGamePurchaseMetrics(),
     ]);
 
     if (bannerCatsRes.error) throw bannerCatsRes.error;
@@ -851,12 +913,20 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
     }
 
     const shapeSummaryRows = (rows) => {
-      if (!isSummaryMode || !Array.isArray(rows)) return rows || [];
+      if (!Array.isArray(rows)) return [];
       return rows.map((row) => {
-        const catName = row.categories?.name?.toLowerCase();
-        const keepDescription = Boolean(row.is_bundle || catName === "banners");
-        if (keepDescription) return row;
-        const { description, ...rest } = row;
+        const m = purchaseMetrics[row.id] || { sales_count: 0, recent_sales_count: 0, sales_revenue: 0 };
+        const enriched = {
+          ...row,
+          sales_count: m.sales_count,
+          recent_sales_count: m.recent_sales_count,
+          sales_revenue: Math.round(m.sales_revenue * 100) / 100,
+        };
+        if (!isSummaryMode) return enriched;
+        const catName = enriched.categories?.name?.toLowerCase();
+        const keepDescription = Boolean(enriched.is_bundle || catName === "banners");
+        if (keepDescription) return enriched;
+        const { description, ...rest } = enriched;
         return rest;
       });
     };
@@ -2123,6 +2193,7 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
     }
 
     // Return the updated order with applied memory fields merged in case columns were pending migration
+    clearCache("games");
     const parsedResult = parseOrderFailsafe(updateRes.error ? null : updateRes.data);
     res.status(200).json(parsedResult);
   } catch (err) {

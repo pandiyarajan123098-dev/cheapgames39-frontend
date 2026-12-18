@@ -488,68 +488,69 @@ const Games = () => {
   // Compact active filter chips block
   const renderFilterChips = () => {
     if (!searchVal && !categoryVal && !platformVal && !productTypeVal && !maxPriceVal && !minSteamPriceVal && !sortByVal && !isNewVal && !isBundleVal) return null;
+    const chipClass = "flex items-center gap-1.5 bg-white text-[#111111] border border-[#E5E5E5] px-3 py-1 rounded-full text-xs font-bold transition shadow-2xs";
     return (
-      <div className="flex flex-wrap gap-2 items-center mb-8 bg-[#0D0D0D] border border-white/8 rounded-2xl p-4">
-        <span className="text-[10px] uppercase text-zinc-500 tracking-wider font-extrabold mr-2">Filters:</span>
+      <div className="flex flex-wrap gap-2 items-center mb-8 bg-[#FAFAFA] border border-[#E5E5E5] rounded-2xl p-4">
+        <span className="text-[10px] uppercase text-[#666666] tracking-wider font-extrabold mr-2">Filters:</span>
         
         {searchVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Search: "{searchVal}"
             <button onClick={() => handleFilterChange("search", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove search filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {categoryVal && categories.length > 0 && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             {getCategoryName(categoryVal)}
             <button onClick={() => handleFilterChange("category", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove category filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {platformVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Platform: {platformVal}
             <button onClick={() => handleFilterChange("platform", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove platform filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {productTypeVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Type: {productTypeVal.toUpperCase()}
             <button onClick={() => handleFilterChange("product_type", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove type filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {maxPriceVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Under ₹{maxPriceVal}
             <button onClick={() => handleFilterChange("maxPrice", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove price filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {minSteamPriceVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             {minSteamPriceVal === "1500" ? "AAA Deals" : `Steam Value ₹${minSteamPriceVal}+`}
             <button onClick={() => handleFilterChange("minSteamPrice", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove steam value filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {sortByVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Sort: {getSortLabel()}
             <button onClick={() => handleFilterChange("sortBy", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove sort filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {isNewVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Latest Games
             <button onClick={() => handleFilterChange("is_new", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove latest games filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
         {isBundleVal && (
-          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+          <span className={chipClass}>
             Combo Games
             <button onClick={() => handleFilterChange("is_bundle", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove combo games filter"><X className="w-3 h-3" /></button>
           </span>
@@ -557,7 +558,7 @@ const Games = () => {
 
         <button 
           onClick={handleResetFilters}
-          className="text-xs text-zinc-500 hover:text-[#E10600] font-bold ml-auto flex items-center gap-1 transition uppercase tracking-wider"
+          className="text-xs text-[#666666] hover:text-[#E10600] font-bold ml-auto flex items-center gap-1 transition uppercase tracking-wider"
         >
           <RotateCcw className="w-3.5 h-3.5" /> Clear All
         </button>
@@ -644,13 +645,13 @@ const Games = () => {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
         disabled={pageVal === 0}
-        className="flex-1 bg-[#141414] disabled:opacity-40 text-white rounded-xl min-h-[44px] flex items-center justify-center text-xs font-bold uppercase tracking-wider border border-white/8 transition"
+        className="flex-1 bg-white hover:bg-[#F5F5F5] disabled:opacity-40 text-[#111111] rounded-xl min-h-[44px] flex items-center justify-center text-xs font-bold uppercase tracking-wider border border-[#E5E5E5] transition"
         aria-label="Previous page"
       >
         Previous
       </button>
-      <span className="text-xs uppercase tracking-wider font-semibold text-zinc-400 whitespace-nowrap">
-        Page <span className="text-white font-bold">{pageVal + 1}</span> of <span className="text-white font-bold">{totalPages}</span>
+      <span className="text-xs uppercase tracking-wider font-semibold text-[#666666] whitespace-nowrap">
+        Page <span className="text-[#111111] font-bold">{pageVal + 1}</span> of <span className="text-[#111111] font-bold">{totalPages}</span>
       </span>
       <button
         onClick={() => {
@@ -658,7 +659,7 @@ const Games = () => {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
         disabled={pageVal >= totalPages - 1}
-        className="flex-1 bg-[#141414] disabled:opacity-40 text-white rounded-xl min-h-[44px] flex items-center justify-center text-xs font-bold uppercase tracking-wider border border-white/8 transition"
+        className="flex-1 bg-white hover:bg-[#F5F5F5] disabled:opacity-40 text-[#111111] rounded-xl min-h-[44px] flex items-center justify-center text-xs font-bold uppercase tracking-wider border border-[#E5E5E5] transition"
         aria-label="Next page"
       >
         Next
@@ -797,8 +798,8 @@ const Games = () => {
             <select
               value={platformVal}
               onChange={(e) => handleFilterChange("platform", e.target.value)}
-              className={`bg-[#141414] border rounded-lg px-3 py-2 text-xs text-white outline-none cursor-pointer transition ${
-                platformVal ? "border-[#E10600]" : "border-white/8 hover:border-white/20"
+              className={`bg-white border rounded-lg px-3 py-2 text-xs text-[#111111] font-semibold outline-none cursor-pointer transition ${
+                platformVal ? "border-[#E10600]" : "border-[#E5E5E5] hover:border-[#CCCCCC]"
               }`}
               aria-label="Filter by Platform"
             >
@@ -821,8 +822,8 @@ const Games = () => {
                   handleFilterChange({ minSteamPrice: "", maxPrice: "" });
                 }
               }}
-              className={`bg-[#141414] border rounded-lg px-3 py-2 text-xs text-white outline-none cursor-pointer transition ${
-                maxPriceVal || minSteamPriceVal === "1500" ? "border-[#E10600]" : "border-white/8 hover:border-white/20"
+              className={`bg-white border rounded-lg px-3 py-2 text-xs text-[#111111] font-semibold outline-none cursor-pointer transition ${
+                maxPriceVal || minSteamPriceVal === "1500" ? "border-[#E10600]" : "border-[#E5E5E5] hover:border-[#CCCCCC]"
               }`}
               aria-label="Filter by Price"
             >
@@ -840,8 +841,8 @@ const Games = () => {
                 const val = e.target.value;
                 handleFilterChange({ maxPrice: "", minSteamPrice: val });
               }}
-              className={`bg-[#141414] border rounded-lg px-3 py-2 text-xs text-white outline-none cursor-pointer transition ${
-                minSteamPriceVal && minSteamPriceVal !== "1500" ? "border-[#E10600]" : "border-white/8 hover:border-white/20"
+              className={`bg-white border rounded-lg px-3 py-2 text-xs text-[#111111] font-semibold outline-none cursor-pointer transition ${
+                minSteamPriceVal && minSteamPriceVal !== "1500" ? "border-[#E10600]" : "border-[#E5E5E5] hover:border-[#CCCCCC]"
               }`}
               aria-label="Filter by Steam Value"
             >
@@ -855,8 +856,8 @@ const Games = () => {
             <select
               value={sortByVal}
               onChange={(e) => handleFilterChange("sortBy", e.target.value)}
-              className={`bg-[#141414] border rounded-lg px-3 py-2 text-xs text-white outline-none cursor-pointer transition font-bold ${
-                sortByVal ? "border-[#E10600]" : "border-white/8 hover:border-white/20"
+              className={`bg-white border rounded-lg px-3 py-2 text-xs text-[#111111] outline-none cursor-pointer transition font-bold ${
+                sortByVal ? "border-[#E10600]" : "border-[#E5E5E5] hover:border-[#CCCCCC]"
               }`}
               aria-label="Sort games"
             >
@@ -929,14 +930,14 @@ const Games = () => {
             {[...Array(LIMIT)].map((_, index) => (
               <div
                 key={index}
-                className="bg-[#141414] rounded-2xl overflow-hidden border border-white/8 animate-pulse h-[340px]"
+                className="bg-white rounded-2xl overflow-hidden border border-[#E5E5E5] animate-pulse h-[340px]"
               >
-                <div className="aspect-[16/10] bg-[#1a1a1a]"></div>
+                <div className="aspect-[16/10] bg-[#F3F4F6]"></div>
                 <div className="p-4 space-y-3">
-                  <div className="h-3 bg-[#1a1a1a] rounded w-1/4"></div>
-                  <div className="h-4 bg-[#1a1a1a] rounded w-3/4"></div>
-                  <div className="h-4 bg-[#1a1a1a] rounded w-1/2"></div>
-                  <div className="h-9 bg-[#1a1a1a] rounded-xl w-full pt-4"></div>
+                  <div className="h-3 bg-[#F3F4F6] rounded w-1/4"></div>
+                  <div className="h-4 bg-[#F3F4F6] rounded w-3/4"></div>
+                  <div className="h-4 bg-[#F3F4F6] rounded w-1/2"></div>
+                  <div className="h-9 bg-[#F3F4F6] rounded-xl w-full pt-4"></div>
                 </div>
               </div>
             ))}
@@ -945,14 +946,14 @@ const Games = () => {
 
         {/* ERROR STATE */}
         {error && !loading && (
-          <div className="text-center py-16 bg-[#141414] border border-red-500/20 rounded-3xl max-w-lg mx-auto p-8 my-8 select-none">
-            <div className="bg-red-500/10 border border-red-500/20 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+          <div className="text-center py-16 bg-white border border-red-200 rounded-3xl max-w-lg mx-auto p-8 my-8 select-none shadow-xs">
+            <div className="bg-red-50 border border-red-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
               <RotateCcw className="w-7 h-7 text-[#E10600]" />
             </div>
-            <h3 className="text-xl font-bold text-white mb-2 uppercase tracking-tight">
+            <h3 className="text-xl font-bold text-[#111111] mb-2 uppercase tracking-tight">
               {typeof error === "object" ? error.title : "Failed to load catalog games"}
             </h3>
-            <p className="text-gray-400 text-xs mb-6 uppercase tracking-wider leading-relaxed">
+            <p className="text-[#666666] text-xs mb-6 uppercase tracking-wider leading-relaxed">
               {typeof error === "object" ? error.message : error}
             </p>
             <button
@@ -1082,7 +1083,7 @@ const Games = () => {
                   setSearchParams({});
                   setLocalSearch("");
                 }}
-                className="bg-[#141414] hover:bg-[#1a1a1a] border border-white/10 px-6 py-3 rounded-xl font-bold uppercase text-xs tracking-wider transition text-white min-h-[44px]"
+                className="bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] px-6 py-3 rounded-xl font-bold uppercase text-xs tracking-wider transition text-[#111111] min-h-[44px]"
               >
                 Browse All Games
               </button>
@@ -1092,7 +1093,7 @@ const Games = () => {
 
         {/* PAGINATION NAVIGATION CONTROLS */}
         {totalPages > 1 && (
-          <div className="flex justify-center items-center gap-6 mt-8 border-t border-white/8 pt-6 select-none">
+          <div className="flex justify-center items-center gap-6 mt-8 border-t border-[#E5E5E5] pt-6 select-none">
             {/* Desktop Pagination */}
             <div className="hidden md:flex items-center gap-6">
               <button
@@ -1101,7 +1102,7 @@ const Games = () => {
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 disabled={pageVal === 0}
-                className="bg-[#141414] hover:bg-[#1f1f1f] text-white py-2.5 px-4 rounded-xl border border-white/8 disabled:opacity-40 transition text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 active:scale-[0.98]"
+                className="bg-white hover:bg-[#F5F5F5] text-[#111111] py-2.5 px-4 rounded-xl border border-[#E5E5E5] disabled:opacity-40 transition text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 active:scale-[0.98]"
                 aria-label="Previous page"
               >
                 <ChevronLeft size={14} /> Previous
@@ -1113,7 +1114,7 @@ const Games = () => {
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 disabled={pageVal >= totalPages - 1}
-                className="bg-[#141414] hover:bg-[#1f1f1f] text-white py-2.5 px-4 rounded-xl border border-white/8 disabled:opacity-40 transition text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 active:scale-[0.98]"
+                className="bg-white hover:bg-[#F5F5F5] text-[#111111] py-2.5 px-4 rounded-xl border border-[#E5E5E5] disabled:opacity-40 transition text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 active:scale-[0.98]"
                 aria-label="Next page"
               >
                 Next <ChevronRight size={14} />
@@ -1166,8 +1167,8 @@ const Games = () => {
         const pillClass = (selected) =>
           `px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer select-none ${
             selected
-              ? "bg-zinc-900 border-zinc-900 text-white shadow-xs"
-              : "bg-[#F7F7F7] border-[#E5E5E5] text-[#333333] hover:bg-[#EFEFEF] hover:border-[#D4D4D4]"
+              ? "bg-[#E00000] border-[#E00000] text-white shadow-xs"
+              : "bg-white border-[#E5E5E5] text-[#333333] hover:bg-[#F7F7F7] hover:border-[#D4D4D4]"
           }`;
 
         return (

@@ -856,7 +856,7 @@ const Checkout = () => {
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 select-none">
                     <div className="flex items-center gap-2.5">
-                      <span className="w-6 h-6 rounded-full bg-zinc-900 text-white flex items-center justify-center text-xs font-extrabold shrink-0">
+                      <span className="w-6 h-6 rounded-full bg-[#E00000] text-white flex items-center justify-center text-xs font-extrabold shrink-0">
                         1
                       </span>
                       <h3 className="text-sm font-extrabold text-[#111111]">
@@ -912,10 +912,10 @@ const Checkout = () => {
 
                       <a
                         href={`upi://pay?pa=${encodeURIComponent(storeSettings.upi_id)}&pn=${encodeURIComponent(storeSettings.store_name || "CG39 Game Store")}&am=${payableAmount}&cu=INR&tn=${encodeURIComponent(`Order ${orderId?.substring(0, 8).toUpperCase() || ""}`)}`}
-                        className="md:hidden w-full bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl py-3 px-4 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-xs active:scale-[0.98]"
+                        className="md:hidden w-full bg-white hover:bg-[#FFF5F5] border border-[#E00000] text-[#E00000] rounded-xl py-3 px-4 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-xs active:scale-[0.98]"
                       >
-                        <CreditCard className="w-4 h-4 text-white shrink-0" />
-                        <span className="text-white">Open UPI App · Pay ₹{payableAmount.toLocaleString()}</span>
+                        <CreditCard className="w-4 h-4 text-[#E00000] shrink-0" />
+                        <span className="text-[#E00000]">Open UPI App · Pay ₹{payableAmount.toLocaleString()}</span>
                       </a>
 
                       <p className="text-xs text-[#555555] leading-relaxed select-none text-center sm:text-left">
@@ -929,7 +929,7 @@ const Checkout = () => {
                 <div className="flex flex-col gap-3.5 pt-2 border-t border-[#EEEEEE]">
                   <div className="flex items-center justify-between gap-2 select-none">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-6 h-6 rounded-full bg-zinc-900 text-white flex items-center justify-center text-xs font-extrabold shrink-0">
+                      <span className="w-6 h-6 rounded-full bg-[#E00000] text-white flex items-center justify-center text-xs font-extrabold shrink-0">
                         2
                       </span>
                       <h3 className="text-sm font-extrabold text-[#111111] truncate">
@@ -993,7 +993,7 @@ const Checkout = () => {
                     )}
                   </button>
 
-                  <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#EEEEEE] select-none">
+                  <div className="flex items-center justify-between gap-4 pt-2 pr-14 sm:pr-0 border-t border-[#EEEEEE] select-none">
                     <button
                       type="button"
                       onClick={handleGoBack}

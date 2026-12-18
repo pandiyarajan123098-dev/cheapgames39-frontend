@@ -12,6 +12,7 @@ import { useAuth } from "../context/AuthContext";
 import { PlatformIcon } from "../components/PlatformIcon";
 import { StoreLoader } from "../components/StoreLoader";
 import { cachedGet, invalidateApiCache, API_URL as API } from "../utils/apiCache";
+import { buildHomeSections, isBannerGame } from "../utils/storefrontSections";
 import { SAMPLE_REVIEWS, summarizeReviews } from "../data/sampleReviews";
 
 const SectionHeader = ({ eyebrow, title, accent, action, onAction }) => (
@@ -106,115 +107,28 @@ const Home = () => {
     return () => { active = false; };
   }, [retryKey]);
 
-  // Helper to check if item is a home slide or promo card banner
-  const isBannerGame = (g) => {
-    const name = g.categories?.name?.toLowerCase();
-    return name === "banners" || name === "promo banners";
-  };
+  // Compute all 6 homepage sections from real customer purchase counts
+  const {
+    heroGames,
+    latestGames: allLatestGames,
+    comboGames: allComboGames,
+    bestSellingGames: allBestSellingGames,
+    todayDealsGames: allDealsGames,
+    trendingNowGames: allTrendingGames,
+  } = useMemo(() => buildHomeSections(games), [games]);
 
-  // Compute game sections based on actual data
-  // 1. TODAY'S DEALS: High price deals listed first
-  const bestDealsGames = useMemo(() => {
-    return [...games]
-      .filter(g => g.in_stock !== false && g.steam_price > g.price && !isBannerGame(g))
-      .sort((a, b) => {
-        const priceA = parseFloat(a.price) || 0;
-        const priceB = parseFloat(b.price) || 0;
-        if (priceB !== priceA) {
-          return priceB - priceA; // High sale price first
-        }
-        const steamA = parseFloat(a.steam_price) || 0;
-        const steamB = parseFloat(b.steam_price) || 0;
-        return steamB - steamA; // Higher MRP / Steam price secondary
-      })
-      .slice(0, 5);
-  }, [games]);
+  const bestDealsGames = useMemo(() => allDealsGames.slice(0, 5), [allDealsGames]);
+  const featuredGames = useMemo(() => allTrendingGames.slice(0, 5), [allTrendingGames]);
+  const trendingGames = useMemo(() => allBestSellingGames.slice(0, 5), [allBestSellingGames]);
+  const latestGames = useMemo(() => allLatestGames.slice(0, 10), [allLatestGames]);
+  const comboGames = useMemo(() => allComboGames.slice(0, 10), [allComboGames]);
 
-  // 2. TRENDING NOW: Most Played games listed
-  const featuredGames = useMemo(() => {
-    const mostPlayedKeywords = [
-      "grand theft auto v",
-      "red dead redemption 2",
-      "black myth wukong",
-      "cyberpunk 2077",
-      "elden ring",
-      "ghost of tsushima",
-      "god of war",
-      "witcher 3",
-      "spider-man",
-      "sekiro",
-      "call of duty",
-      "battlefield"
-    ];
-
-    const getMostPlayedRank = (game) => {
-      const title = (game.title || "").toLowerCase();
-      for (let i = 0; i < mostPlayedKeywords.length; i++) {
-        if (title.includes(mostPlayedKeywords[i])) {
-          return i;
-        }
-      }
-      return (game.display_order || 999) + 50;
-    };
-
-    return [...games]
-      .filter(g => g.in_stock !== false && !isBannerGame(g))
-      .sort((a, b) => getMostPlayedRank(a) - getMostPlayedRank(b))
-      .slice(0, 5);
-  }, [games]);
-
-  // 3. BEST SELLING GAMES: Order by display_order (GTA 5 #1, RDR 2 #2, etc.)
-  const trendingGames = useMemo(() => {
-    return [...games]
-      .filter(g => g.in_stock !== false && !isBannerGame(g))
-      .sort((a, b) => (a.display_order || 999) - (b.display_order || 999))
-      .slice(0, 5);
-  }, [games]);
-
-  // 4. LATEST GAMES: Admin-curated new releases (is_new === true)
-  const latestGames = useMemo(() => {
-    const priorityTitles = ["phantom blade zero", "forza horizon 6", "resident evil 9", "crimson desert"];
-    const getPriority = (g) => {
-      const idx = priorityTitles.indexOf((g.title || "").toLowerCase());
-      return idx !== -1 ? idx : 100;
-    };
-    return [...games]
-      .filter(g => g.in_stock !== false && g.is_new === true && !isBannerGame(g))
-      .sort((a, b) => {
-        const pa = getPriority(a);
-        const pb = getPriority(b);
-        if (pa !== pb) return pa - pb;
-        return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-      })
-      .slice(0, 10);
-  }, [games]);
-
-  // 5. COMBO GAMES: Multi-game bundles / combos (is_bundle === true or Bundle games category)
-  const comboGames = useMemo(() => {
-    return [...games]
-      .filter(g =>
-        g.in_stock !== false &&
-        !isBannerGame(g) &&
-        (g.is_bundle === true || g.categories?.name?.toLowerCase() === "bundle games")
-      )
-      .sort((a, b) => (a.display_order || 999) - (b.display_order || 999))
-      .slice(0, 10);
-  }, [games]);
-
-  // Clean full-bleed game artwork slides for hero carousel
+  // Hero carousel slides driven by top customer-purchased titles
   const carouselSlides = useMemo(() => {
-    const candidates = [...featuredGames, ...trendingGames, ...latestGames, ...games].filter(
-      (g) =>
-        g &&
-        g.in_stock !== false &&
-        !isBannerGame(g) &&
-        !g.is_bundle &&
-        g.image_url &&
-        !failedSlideIds.has(g.id)
-    );
     const seen = new Set();
     const slides = [];
-    for (const game of candidates) {
+    for (const game of heroGames) {
+      if (!game || failedSlideIds.has(game.id)) continue;
       if (seen.has(game.id) || seen.has(game.image_url)) continue;
       seen.add(game.id);
       seen.add(game.image_url);
@@ -227,7 +141,7 @@ const Home = () => {
       if (slides.length === 5) break;
     }
     return slides;
-  }, [games, featuredGames, trendingGames, latestGames, failedSlideIds]);
+  }, [heroGames, failedSlideIds]);
 
   // Autoplay
   useEffect(() => {
