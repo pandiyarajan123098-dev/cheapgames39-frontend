@@ -1,0 +1,11 @@
+{
+  "name": "cheapgames39-root",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix frontend install --legacy-peer-deps",
+    "build": "npm --prefix frontend run build && node -e \"const fs=require('fs');fs.rmSync('build',{recursive:true,force:true});fs.cpSync('frontend/build','build',{recursive:true});\"",
+    "start": "npm --prefix frontend start",
+    "test": "npm --prefix frontend test -- --watchAll=false"
+  }
+}
