@@ -12,6 +12,18 @@ import { StoreLoader } from "../components/StoreLoader";
 
 const AuthContext = createContext(null);
 
+export const ADMIN_EMAILS = new Set([
+  "pandiyarajan007123@gmail.com",
+  "ff6869178@gmail.com",
+]);
+
+/** Checks whether a Supabase user object grants admin access. */
+export const isAdminUser = (user) => {
+  if (!user) return false;
+  const email = user.email ? user.email.toLowerCase() : "";
+  return ADMIN_EMAILS.has(email) || user.user_metadata?.role === "admin";
+};
+
 const extractUrlAuthError = () => {
   if (typeof window === "undefined") return null;
   try {

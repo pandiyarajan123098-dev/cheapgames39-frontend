@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider, useAuth, isAdminUser } from './context/AuthContext';
 import { WishlistProvider } from './context/WishlistContext';
 import { CartProvider } from './context/CartContext';
 import { Header } from './components/Header';
@@ -59,7 +59,7 @@ function AdminRoute() {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (!user) return <Navigate to="/login" />;
-  const isAdmin = user?.email?.toLowerCase() === 'pandiyarajan007123@gmail.com' || user?.user_metadata?.role === 'admin';
+  const isAdmin = isAdminUser(user);
   return isAdmin
     ? <Admin />
     : <Navigate to="/" />;

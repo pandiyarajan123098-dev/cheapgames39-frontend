@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, isAdminUser } from '../context/AuthContext';
 import { 
   SquaresFour,
   Package,
@@ -294,13 +294,11 @@ const Admin = () => {
 
   // Verify Admin authorization on mount
   useEffect(() => {
-    const ADMIN_EMAIL = "pandiyarajan007123@gmail.com";
     if (!user) {
       navigate("/");
       return;
     }
-    const isAdmin = user.email?.toLowerCase() === ADMIN_EMAIL || user.user_metadata?.role === "admin";
-    if (!isAdmin) {
+    if (!isAdminUser(user)) {
       toast.error("Access Denied: Administrator permissions required");
       navigate("/");
       return;

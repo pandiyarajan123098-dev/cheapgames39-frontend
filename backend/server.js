@@ -402,6 +402,11 @@ const verifyUser = async (req, res, next) => {
   }
 };
 
+const ADMIN_EMAILS = new Set([
+  "pandiyarajan007123@gmail.com",
+  "ff6869178@gmail.com",
+]);
+
 const verifyAdmin = async (req, res, next) => {
   try {
     const { data: profile } = await supabase
@@ -411,7 +416,7 @@ const verifyAdmin = async (req, res, next) => {
       .maybeSingle();
 
     const isAdmin = (profile && profile.role === "admin") || 
-      (req.user.email && req.user.email.toLowerCase() === "pandiyarajan007123@gmail.com");
+      (req.user.email && ADMIN_EMAILS.has(req.user.email.toLowerCase()));
 
     if (!isAdmin) {
       return res.status(403).json({

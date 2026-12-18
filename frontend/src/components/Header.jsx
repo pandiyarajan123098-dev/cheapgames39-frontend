@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth, isAdminUser } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import logo from "../logo.png";
@@ -484,7 +484,7 @@ export const Header = () => {
   );
 
   const renderAccountSection = () => {
-    const isAdmin = user?.email?.toLowerCase() === "pandiyarajan007123@gmail.com" || user?.user_metadata?.role === "admin";
+    const isAdmin = isAdminUser(user);
     return (
       <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden divide-y divide-[#F2F2F2]">
         {user ? (
@@ -806,7 +806,7 @@ export const Header = () => {
                         My Account
                       </Link>
 
-                      {(user?.email?.toLowerCase() === "pandiyarajan007123@gmail.com" || user?.user_metadata?.role === "admin") && (
+                      {isAdminUser(user) && (
                         <Link
                           to="/admin"
                           className="flex items-center gap-3 px-4 py-2 text-xs text-[#E00000] hover:text-[#E00000] hover:bg-[#F5F5F5] font-semibold transition rounded-lg mx-1 w-[calc(100%-8px)]"
