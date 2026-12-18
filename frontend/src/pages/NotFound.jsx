@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { MagnifyingGlass as SearchX, ArrowLeft, ArrowRight, GameController as Gamepad2, House as Home } from "@phosphor-icons/react";
+import { MagnifyingGlass as SearchX, ArrowLeft, ArrowRight, House as Home } from "@phosphor-icons/react";
+import { GameIcon as Gamepad2 } from "../components/PlatformBadge";
 
 const NotFound = () => {
   return (

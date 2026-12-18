@@ -13,7 +13,7 @@ import {
 import AuthLayout from "../components/AuthLayout";
 
 const inputCls =
-  "w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-12 text-sm text-[#111111] placeholder-[#BBBBBB] focus:outline-none focus:border-[#FF0000] focus:ring-2 focus:ring-[#FF0000]/10 transition";
+  "w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-12 text-sm text-[#111111] placeholder-[#BBBBBB] focus:outline-none focus:border-[#E00000] transition";
 
 export default function ResetPassword() {
   const [password, setPassword]           = useState("");
@@ -122,7 +122,7 @@ export default function ResetPassword() {
             </label>
             <div style={{ position: "relative" }}>
               <LockSimple
-                weight="bold"
+                weight="regular"
                 style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
               />
               <input
@@ -149,8 +149,8 @@ export default function ResetPassword() {
                 }}
               >
                 {showPassword
-                  ? <EyeOff weight="bold" style={{ width: 16, height: 16 }} />
-                  : <Eye weight="bold" style={{ width: 16, height: 16 }} />}
+                  ? <EyeOff weight="regular" style={{ width: 16, height: 16 }} />
+                  : <Eye weight="regular" style={{ width: 16, height: 16 }} />}
               </button>
             </div>
           </div>
@@ -165,7 +165,7 @@ export default function ResetPassword() {
             </label>
             <div style={{ position: "relative" }}>
               <LockSimpleOpen
-                weight="bold"
+                weight="regular"
                 style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
               />
               <input
@@ -192,8 +192,8 @@ export default function ResetPassword() {
                 }}
               >
                 {showConfirm
-                  ? <EyeOff weight="bold" style={{ width: 16, height: 16 }} />
-                  : <Eye weight="bold" style={{ width: 16, height: 16 }} />}
+                  ? <EyeOff weight="regular" style={{ width: 16, height: 16 }} />
+                  : <Eye weight="regular" style={{ width: 16, height: 16 }} />}
               </button>
             </div>
           </div>

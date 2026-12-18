@@ -1,5 +1,4 @@
 import React from "react";
-import { motion } from "framer-motion";
 import { Gift } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
 
@@ -7,12 +6,7 @@ const Giveaway = () => {
   return (
     <div className="min-h-screen bg-white text-[#1A1A1A] pt-32 pb-24 px-6 flex items-center justify-center relative overflow-hidden">
 
-      <motion.div
-        initial={{ opacity: 0, y: 30 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="relative z-10 text-center max-w-2xl"
-      >
+      <div className="relative z-10 text-center max-w-2xl transition-all duration-300">
         <Gift className="w-20 h-20 text-[#E10600] mx-auto mb-8" />
 
         <h1 className="text-4xl md:text-5xl font-black uppercase mb-6 tracking-tight text-[#1A1A1A]">
@@ -40,7 +34,7 @@ const Giveaway = () => {
           </Link>
 
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };

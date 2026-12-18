@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import axios from "axios";
 import { useAuth } from "../context/AuthContext";
 import { useWishlist } from "../context/WishlistContext";
 import { toast } from "sonner";
+import { cachedGet } from "../utils/apiCache";
 import {
   Heart,
   WarningCircle,
@@ -66,11 +66,10 @@ const Wishlist = () => {
   // Fetch categories map to ensure all wishlist items resolve their category name
   useEffect(() => {
     let active = true;
-    axios
-      .get(`${API}/categories`)
-      .then((res) => {
+    cachedGet(`${API}/categories`)
+      .then((data) => {
         if (!active) return;
-        const cats = Array.isArray(res.data) ? res.data : [];
+        const cats = Array.isArray(data) ? data : [];
         const map = {};
         cats.forEach((c) => {
           if (c.id && c.name) map[c.id] = c.name;
@@ -133,9 +132,9 @@ const Wishlist = () => {
     let active = true;
     const fetchSuggestions = async () => {
       try {
-        const res = await axios.get(`${API}/games`);
+        const data = await cachedGet(`${API}/games`);
         if (!active) return;
-        const all = Array.isArray(res.data) ? res.data : (res.data?.games || []);
+        const all = Array.isArray(data) ? data : (data?.games || []);
         const wishlistIds = wishlist
           .map((item) => item.game_id || item.games?.id)
           .filter(Boolean);

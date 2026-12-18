@@ -31,7 +31,14 @@ export const GameCard = ({ game, onWishlistRemove }) => {
 
   const [isVisible, setIsVisible] = React.useState(false);
   const [delay, setDelay] = React.useState(0);
+  const [imgLoaded, setImgLoaded] = React.useState(false);
+  const [imgFailed, setImgFailed] = React.useState(!game?.image_url);
   const cardRef = React.useRef(null);
+
+  React.useEffect(() => {
+    setImgLoaded(false);
+    setImgFailed(!game?.image_url);
+  }, [game?.image_url]);
 
   React.useEffect(() => {
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -69,7 +76,7 @@ export const GameCard = ({ game, onWishlistRemove }) => {
   /* ================= SAFE VALUES ================= */
   const steamPrice = typeof game?.steam_price === "number" ? game.steam_price : 0;
   const salePrice = typeof game?.price === "number" ? game.price : 0;
-  const imageUrl = game?.image_url || "/placeholder.jpg";
+  const imageUrl = game?.image_url || "";
   const categoryName =
     game?.categories?.name ||
     (Array.isArray(game?.categories) && game.categories[0]?.name) ||
@@ -162,22 +169,28 @@ export const GameCard = ({ game, onWishlistRemove }) => {
           />
         </button>
 
-        {/* PLATFORM BADGE */}
-        <div className="cg39-platform-badge" title={`Platform: ${game?.platforms?.name || game?.platform || "Game Platform"}`}>
-          <PlatformBadge platform={game?.platforms?.name || game?.platform} showName={false} imgSize="w-3.5 h-3.5" />
-        </div>
-
         {/* GAME COVER IMAGE */}
-        <img 
-          loading="lazy"
-          src={imageUrl}
-          alt={game?.title || "Game Cover"}
-          className="cg39-game-card-image"
-          onError={(e) => {
-            e.currentTarget.onerror = null;
-            e.currentTarget.src = "https://cdn.cloudflare.steamstatic.com/steam/apps/1245620/header.jpg";
-          }}
-        />
+        {imageUrl && !imgFailed ? (
+          <>
+            {!imgLoaded && (
+              <div className="absolute inset-0 bg-[#EFEFEF] animate-pulse" />
+            )}
+            <img
+              loading="lazy"
+              src={imageUrl}
+              alt={game?.title || "Game Cover"}
+              className={`cg39-game-card-image transition-opacity duration-200 ${imgLoaded ? "opacity-100" : "opacity-0"}`}
+              onLoad={() => setImgLoaded(true)}
+              onError={() => setImgFailed(true)}
+            />
+          </>
+        ) : (
+          <div className="w-full h-full bg-[#F3F3F3] flex items-center justify-center px-4 text-center">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#888888] line-clamp-2">
+              {game?.title || "Unavailable"}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* CARD CONTENT */}

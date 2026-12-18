@@ -1,45 +1,55 @@
-import React from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WishlistProvider } from './context/WishlistContext';
 import { CartProvider } from './context/CartContext';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
-import { Toaster } from 'sonner';
 import ErrorBoundary from './components/ErrorBoundary';
 import OfflineIndicator from './components/OfflineIndicator';
-import ReactGA from 'react-ga4';
 import ScrollToTop from './components/ScrollToTop';
+import ProtectedRoute from './components/ProtectedRoute';
+import { StoreLoader } from './components/StoreLoader';
 import './App.css';
 
 import Home from './pages/Home';
-import Games from './pages/Games';
-import GameDetails from './pages/GameDetails';
-import Cart from './pages/Cart';
-import Checkout from './pages/Checkout';
-import Success from './pages/Success';
-import Login from './pages/Login';
-import Signup from './pages/Signup';
-import Wishlist from './pages/Wishlist';
-import Offers from './pages/Offers';
-import Contact from './pages/Contact';
-import Admin from './pages/Admin';
-import Privacy from './pages/Privacy';
-import Terms from './pages/Terms';
-import FAQ from './pages/FAQ';
-import ProtectedRoute from './components/ProtectedRoute';
-import OrderStatus from './pages/OrderStatus';
-import Giveaway from './pages/Giveaway';
-import Dashboard from './pages/Dashboard';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
-import NotFound from './pages/NotFound';
+const Games = lazy(() => import('./pages/Games'));
+const GameDetails = lazy(() => import('./pages/GameDetails'));
+const Cart = lazy(() => import('./pages/Cart'));
+const Checkout = lazy(() => import('./pages/Checkout'));
+const Success = lazy(() => import('./pages/Success'));
+const Login = lazy(() => import('./pages/Login'));
+const Signup = lazy(() => import('./pages/Signup'));
+const Wishlist = lazy(() => import('./pages/Wishlist'));
+const Offers = lazy(() => import('./pages/Offers'));
+const Contact = lazy(() => import('./pages/Contact'));
+const Feedback = lazy(() => import('./pages/Feedback'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Privacy = lazy(() => import('./pages/Privacy'));
+const Terms = lazy(() => import('./pages/Terms'));
+const FAQ = lazy(() => import('./pages/FAQ'));
+const OrderStatus = lazy(() => import('./pages/OrderStatus'));
+const Giveaway = lazy(() => import('./pages/Giveaway'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const NotFound = lazy(() => import('./pages/NotFound'));
+
+function PageFallback() {
+  return <StoreLoader label="Loading Store" />;
+}
 
 function AnalyticsTracker() {
   const location = useLocation();
   useEffect(() => {
-    ReactGA.send({ hitType: 'pageview', page: location.pathname });
+    const timer = window.setTimeout(() => {
+      import('react-ga4')
+        .then(({ default: ReactGA }) => {
+          ReactGA.send({ hitType: 'pageview', page: location.pathname });
+        })
+        .catch(() => {});
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [location]);
   return null;
 }
@@ -99,37 +109,9 @@ function App() {
           <WishlistProvider>
             <CartProvider>
               <MainLayout>
-                <Toaster
-                  position="top-right"
-                  theme="light"
-                  closeButton
-                  duration={3000}
-                  gap={8}
-                  offset={20}
-                  visibleToasts={4}
-                  toastOptions={{
-                    style: {
-                      borderRadius: '10px',
-                      fontSize: '13.5px',
-                      fontFamily: 'inherit',
-                      fontWeight: '500',
-                      boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
-                      padding: '12px 16px',
-                      maxWidth: '360px',
-                      background: '#ffffff',
-                      color: '#18181b',
-                      border: '1px solid #e4e4e7',
-                    },
-                    classNames: {
-                      success: 'toast-success',
-                      error: 'toast-error',
-                      warning: 'toast-warning',
-                      info: 'toast-info',
-                    },
-                  }}
-                />
                 <OfflineIndicator />
-                <Routes>
+                <Suspense fallback={<PageFallback />}>
+                  <Routes>
                   <Route path="/" element={<SafeRoute label="Unable to load home"><Home /></SafeRoute>} />
                   <Route path="/games" element={<SafeRoute label="Unable to load games"><Games /></SafeRoute>} />
                   <Route path="/games/:id" element={<SafeRoute label="Unable to load game"><GameDetails /></SafeRoute>} />
@@ -165,6 +147,7 @@ function App() {
                   <Route path="/wishlist" element={<SafeRoute label="Unable to load wishlist"><Wishlist /></SafeRoute>} />
                   <Route path="/offers" element={<SafeRoute label="Unable to load offers"><Offers /></SafeRoute>} />
                   <Route path="/contact" element={<SafeRoute label="Unable to load contact"><Contact /></SafeRoute>} />
+                  <Route path="/feedback" element={<SafeRoute label="Unable to load feedback"><Feedback /></SafeRoute>} />
                   <Route path="/admin" element={<SafeRoute label="Unable to load admin"><AdminRoute /></SafeRoute>} />
                   <Route path="/privacy" element={<SafeRoute label="Unable to load page"><Privacy /></SafeRoute>} />
                   <Route path="/terms" element={<SafeRoute label="Unable to load page"><Terms /></SafeRoute>} />
@@ -172,8 +155,9 @@ function App() {
                   <Route path="/giveaway" element={<SafeRoute label="Unable to load giveaway"><Giveaway /></SafeRoute>} />
                   <Route path="/forgot-password" element={<SafeRoute label="Unable to load page"><ForgotPassword /></SafeRoute>} />
                   <Route path="/reset-password" element={<SafeRoute label="Unable to load page"><ResetPassword /></SafeRoute>} />
-                  <Route path="*" element={<NotFound />} />
-                </Routes>
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </Suspense>
               </MainLayout>
             </CartProvider>
           </WishlistProvider>

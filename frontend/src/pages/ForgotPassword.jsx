@@ -5,47 +5,31 @@ import { toast } from "sonner";
 import {
   Envelope as EnvelopeSimple,
   ArrowLeft,
-  Warning as AlertCircle,
   CheckCircle,
+  CircleNotch as Loader2,
 } from "@phosphor-icons/react";
-import AuthLayout from "../components/AuthLayout";
-import ReCAPTCHA from "react-google-recaptcha";
-import axios from "axios";
-
-const inputCls =
-  "w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-4 text-sm text-[#111111] placeholder-[#BBBBBB] focus:outline-none focus:border-[#FF0000] focus:ring-2 focus:ring-[#FF0000]/10 transition";
-
-const recaptchaSiteKey =
-  process.env.REACT_APP_RECAPTCHA_SITE_KEY ||
-  "6LeIxAcTAAAAAJcZVRqyCQupg8m73n3VB13sg8g3";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
+import AuthLayout, { AuthCard, AUTH_INPUT_CLASS } from "../components/AuthLayout";
 
 export default function ForgotPassword() {
   const [email, setEmail]         = useState("");
   const [loading, setLoading]     = useState(false);
   const [sent, setSent]           = useState(false);
   const [error, setError]         = useState("");
-  const [captchaToken, setCaptcha] = useState(null);
 
   const handleReset = async (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     setError("");
 
-    if (!captchaToken) {
-      toast.error("Please complete the verification check.");
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setError("Please enter your email address.");
       return;
     }
 
+    // reCAPTCHA verification temporarily disabled
     setLoading(true);
     try {
-      // Server-side reCAPTCHA token verification
-      const verifyRes = await axios.post(`${API}/verify-captcha`, { token: captchaToken });
-      if (!verifyRes.data.success) {
-        throw new Error("Captcha verification failed. Please try again.");
-      }
-
-      const { error: supaErr } = await supabase.auth.resetPasswordForEmail(email, {
+      const { error: supaErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: `${window.location.origin}/reset-password`,
       });
 
@@ -57,7 +41,7 @@ export default function ForgotPassword() {
         toast.success("Password reset link sent. Check your email.");
       }
     } catch (err) {
-      const errMsg = err.response?.data?.error || err.message || "Captcha check failed.";
+      const errMsg = err.response?.data?.error || err.message || "Unable to send reset link. Please try again.";
       setError(errMsg);
       toast.error(errMsg);
     } finally {
@@ -67,210 +51,111 @@ export default function ForgotPassword() {
 
   return (
     <AuthLayout>
-      {/* Auth card */}
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E7E7E7",
-          borderRadius: 20,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.08)",
-          padding: "36px 36px 32px",
-          width: "100%",
-          maxWidth: 460,
-        }}
-        className="sm:px-10 px-6"
+      <AuthCard
+        title={!sent ? "Reset Password" : undefined}
+        subtitle={!sent ? "Enter your account email and we'll send a reset link." : undefined}
+        error={!sent ? error : undefined}
       >
         {!sent ? (
-          <>
-            {/* Heading */}
-            <div style={{ marginBottom: 24 }}>
-              <h1
-                style={{
-                  fontSize: 22,
-                  fontWeight: 900,
-                  textTransform: "uppercase",
-                  letterSpacing: "-0.3px",
-                  color: "#111111",
-                  margin: 0,
-                }}
-              >
-                Reset Password
-              </h1>
-              <p style={{ fontSize: 12, color: "#888888", marginTop: 6, lineHeight: 1.6 }}>
-                Enter your account email and we'll send a password reset link.
-              </p>
-            </div>
-
-            {/* Inline error */}
-            {error && (
-              <div
-                role="alert"
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 10,
-                  background: "#FFF1F1",
-                  border: "1px solid #FFCCCC",
-                  borderRadius: 10,
-                  padding: "10px 14px",
-                  marginBottom: 20,
-                  fontSize: 12,
-                  color: "#CC0000",
-                  fontWeight: 600,
-                }}
-              >
-                <AlertCircle weight="bold" style={{ width: 15, height: 15, marginTop: 1, flexShrink: 0 }} />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleReset} noValidate style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <form onSubmit={handleReset} noValidate className="flex flex-col gap-4">
               {/* Email */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div className="flex flex-col gap-1.5">
                 <label
                   htmlFor="reset-email"
-                  style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#888888" }}
+                  className="text-[11px] font-bold uppercase tracking-wider text-[#555555] select-none"
                 >
                   Email Address
                 </label>
-                <div style={{ position: "relative" }}>
+                <div className="relative">
                   <EnvelopeSimple
-                    weight="bold"
-                    style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
+                    weight="regular"
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
                   />
                   <input
                     id="reset-email"
                     type="email"
-                    placeholder="your@email.com"
+                    placeholder="you@example.com"
                     required
                     autoComplete="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    style={{ height: 52, paddingLeft: 42, paddingRight: 16 }}
-                    className={inputCls}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError("");
+                    }}
+                    className={AUTH_INPUT_CLASS}
                   />
                 </div>
               </div>
 
-              {/* reCAPTCHA */}
-              <div style={{ display: "flex", justifyContent: "center" }}>
-                <ReCAPTCHA
-                  sitekey={recaptchaSiteKey}
-                  onChange={(token) => setCaptcha(token)}
-                  theme="light"
-                />
-              </div>
+              {/* reCAPTCHA temporarily disabled */}
 
               {/* Send button */}
               <button
                 type="submit"
                 disabled={loading}
-                style={{
-                  height: 52,
-                  background: loading ? "#CC0000" : "#FF0000",
-                  color: "#FFFFFF",
-                  border: "none",
-                  borderRadius: 12,
-                  fontSize: 13,
-                  fontWeight: 800,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.08em",
-                  cursor: loading ? "not-allowed" : "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                  opacity: loading ? 0.8 : 1,
-                  transition: "background 150ms",
-                  width: "100%",
-                }}
-                onMouseEnter={(e) => { if (!loading) e.currentTarget.style.background = "#CC0000"; }}
-                onMouseLeave={(e) => { if (!loading) e.currentTarget.style.background = "#FF0000"; }}
+                className="w-full h-12 mt-1 bg-[#E00000] hover:bg-[#CC0000] disabled:opacity-60 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-xs active:scale-[0.99]"
               >
                 {loading ? (
                   <>
-                    <span
-                      style={{
-                        width: 16, height: 16,
-                        border: "2.5px solid rgba(255,255,255,0.35)",
-                        borderTopColor: "#FFFFFF",
-                        borderRadius: "50%",
-                        animation: "cg39-auth-spin 0.7s linear infinite",
-                        flexShrink: 0,
-                      }}
-                    />
-                    Sending…
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Sending Reset Link…</span>
                   </>
                 ) : (
-                  "Send Reset Link"
+                  <span>Send Reset Link</span>
                 )}
               </button>
-            </form>
-          </>
+          </form>
         ) : (
           /* ── Sent state ── */
-          <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 16, padding: "8px 0" }}>
-            <div
-              style={{
-                width: 56, height: 56, borderRadius: "50%",
-                background: "rgba(16,185,129,0.08)",
-                border: "1px solid rgba(16,185,129,0.2)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-              }}
-            >
-              <CheckCircle weight="fill" style={{ width: 28, height: 28, color: "#10B981" }} />
+          <div className="text-center flex flex-col items-center gap-4 py-2 select-none">
+            <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+              <CheckCircle weight="fill" className="w-7 h-7 text-emerald-600" />
             </div>
             <div>
-              <h2
-                style={{
-                  fontSize: 20, fontWeight: 900, textTransform: "uppercase",
-                  letterSpacing: "-0.3px", color: "#111111", margin: 0,
-                }}
-              >
+              <h2 className="text-xl font-black uppercase tracking-tight text-[#111111]">
                 Check Your Email
               </h2>
-              <p style={{ fontSize: 12, color: "#888888", marginTop: 8, lineHeight: 1.7 }}>
-                A password reset link has been sent to{" "}
-                <strong style={{ color: "#333333" }}>{email}</strong>.{" "}
-                Check your inbox and follow the instructions.
+              <p className="text-xs sm:text-sm text-[#666666] mt-2 leading-relaxed">
+                We&apos;ve sent a password reset link to{" "}
+                <strong className="text-[#111111] break-all">{email}</strong>.
               </p>
-              <p style={{ fontSize: 10, color: "#AAAAAA", marginTop: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em" }}>
-                Didn't receive it? Check your spam folder.
+              <p className="text-[11px] text-[#888888] mt-2 font-medium">
+                Didn&apos;t see it? Check your spam or promotions folder.
               </p>
+            </div>
+
+            <div className="w-full flex flex-col gap-2.5 pt-2">
+              <Link
+                to="/login"
+                className="w-full h-11 bg-[#E00000] hover:bg-[#CC0000] text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center"
+              >
+                Return to Sign In
+              </Link>
+              <button
+                type="button"
+                onClick={handleReset}
+                disabled={loading}
+                className="w-full h-10 bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] text-[#555555] hover:text-[#111111] rounded-xl text-xs font-bold transition disabled:opacity-50"
+              >
+                {loading ? "Resending…" : "Resend Reset Link"}
+              </button>
             </div>
           </div>
         )}
-      </div>
+      </AuthCard>
 
       {/* Back to Sign In */}
-      <div style={{ marginTop: 20, textAlign: "center" }}>
-        <Link
-          to="/login"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 11,
-            fontWeight: 700,
-            textTransform: "uppercase",
-            letterSpacing: "0.08em",
-            color: "#888888",
-            textDecoration: "none",
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = "#111111")}
-          onMouseLeave={(e) => (e.currentTarget.style.color = "#888888")}
-        >
-          <ArrowLeft weight="bold" style={{ width: 13, height: 13, color: "#FF0000" }} />
-          Back to Sign In
-        </Link>
-      </div>
-
-      <style>{`
-        @keyframes cg39-auth-spin {
-          from { transform: rotate(0deg); }
-          to   { transform: rotate(360deg); }
-        }
-      `}</style>
+      {!sent && (
+        <div className="mt-5 text-center select-none">
+          <Link
+            to="/login"
+            className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#666666] hover:text-[#111111] transition"
+          >
+            <ArrowLeft weight="bold" className="w-3.5 h-3.5 text-[#E00000]" />
+            <span>Back to Sign In</span>
+          </Link>
+        </div>
+      )}
     </AuthLayout>
   );
 }

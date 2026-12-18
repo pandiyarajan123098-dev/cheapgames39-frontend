@@ -9,8 +9,13 @@ import {
   SiRockstargames,
   SiGogdotcom,
 } from "react-icons/si";
-import { FaXbox, FaGamepad } from "react-icons/fa6";
+import { FaXbox } from "react-icons/fa6";
 import { BsNintendoSwitch } from "react-icons/bs";
+import { LuGamepad2 } from "react-icons/lu";
+
+export const GameIcon = ({ weight: _weight, strokeWidth = 1.5, ...props }) => (
+  <LuGamepad2 strokeWidth={strokeWidth} {...props} />
+);
 
 /**
  * Normalizes platform names, slugs, or database identifiers
@@ -48,7 +53,7 @@ export const PLATFORM_ICON_MAP = {
   "battle-net": SiBattledotnet,
   rockstar: SiRockstargames,
   gog: SiGogdotcom,
-  fallback: FaGamepad,
+  fallback: GameIcon,
 };
 
 export const getPlatformIcon = (platform) => {

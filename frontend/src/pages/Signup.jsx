@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Eye,
   EyeSlash as EyeOff,
@@ -6,61 +6,53 @@ import {
   LockSimple,
   User,
   UserPlus,
-  Warning as AlertCircle,
+  CircleNotch as Loader2,
 } from "@phosphor-icons/react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
-import AuthLayout from "../components/AuthLayout";
-import ReCAPTCHA from "react-google-recaptcha";
-import axios from "axios";
-
-const recaptchaSiteKey =
-  process.env.REACT_APP_RECAPTCHA_SITE_KEY ||
-  "6LeIxAcTAAAAAJcZVRqyCQupg8m73n3VB13sg8g3";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
-
-/* ── Shared input style ─────────────────────────────────────────────── */
-const inputCls =
-  "w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-4 text-sm text-[#111111] placeholder-[#BBBBBB] focus:outline-none focus:border-[#FF0000] focus:ring-2 focus:ring-[#FF0000]/10 transition";
+import AuthLayout, { AuthCard, AUTH_INPUT_CLASS } from "../components/AuthLayout";
 
 const Signup = () => {
-  const { signup } = useAuth();
+  const { signup, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
   const [formData, setFormData] = useState({ full_name: "", email: "", password: "" });
   const [loading, setLoading]   = useState(false);
   const [showPassword, setShowPass] = useState(false);
-  const [captchaToken, setCaptcha]  = useState(null);
   const [error, setError]       = useState("");
 
-  const handleChange = (e) =>
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  useEffect(() => {
+    if (!authLoading && user) {
+      navigate("/", { replace: true });
+    }
+  }, [authLoading, user, navigate]);
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    if (error) setError("");
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
 
-    if (!formData.full_name || !formData.email || !formData.password) {
+    const cleanName = formData.full_name.trim();
+    const cleanEmail = formData.email.trim();
+    if (!cleanName || !cleanEmail || !formData.password) {
       setError("Please fill in all fields.");
       return;
     }
-
-    if (!captchaToken) {
-      toast.error("Please complete the verification check.");
+    if (formData.password.length < 6) {
+      setError("Password must be at least 6 characters.");
       return;
     }
 
+    // reCAPTCHA verification temporarily disabled
     setLoading(true);
     try {
-      // Server-side reCAPTCHA token verification
-      const verifyRes = await axios.post(`${API}/verify-captcha`, { token: captchaToken });
-      if (!verifyRes.data.success) {
-        throw new Error("Captcha verification failed. Please try again.");
-      }
-
-      await signup(formData.email, formData.password, formData.full_name);
+      await signup(cleanEmail, formData.password, cleanName);
       toast.success("Account created successfully!");
       navigate("/");
     } catch (err) {
@@ -82,83 +74,33 @@ const Signup = () => {
     return Math.min(score, 3);
   };
   const strength = getStrength(formData.password);
-  const strengthColors     = ["", "#EF4444", "#F59E0B", "#10B981"];
-  const strengthTextColors = ["", "#EF4444", "#F59E0B", "#10B981"];
+  const strengthBarColors  = ["", "bg-red-500", "bg-amber-500", "bg-emerald-500"];
+  const strengthTextColors = ["", "text-red-600", "text-amber-600", "text-emerald-600"];
   const strengthLabels     = ["", "Weak", "Fair", "Strong"];
 
   /* ── Render ───────────────────────────────────────────────── */
   return (
     <AuthLayout>
-      {/* Auth card */}
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E7E7E7",
-          borderRadius: 20,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.08)",
-          padding: "36px 36px 32px",
-          width: "100%",
-          maxWidth: 460,
-        }}
-        className="sm:px-10 px-6"
+      <AuthCard
+        title="Create Account"
+        subtitle="Join CG39 to save games, checkout faster, and track deliveries."
+        error={error}
       >
-        {/* Heading */}
-        <div style={{ marginBottom: 24 }}>
-          <h1
-            style={{
-              fontSize: 22,
-              fontWeight: 900,
-              textTransform: "uppercase",
-              letterSpacing: "-0.3px",
-              color: "#111111",
-              margin: 0,
-            }}
-          >
-            Create Your Account
-          </h1>
-          <p style={{ fontSize: 12, color: "#888888", marginTop: 6, lineHeight: 1.6 }}>
-            Join CG39 and start discovering great games at better prices.
-          </p>
-        </div>
-
-        {/* Inline error */}
-        {error && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 10,
-              background: "#FFF1F1",
-              border: "1px solid #FFCCCC",
-              borderRadius: 10,
-              padding: "10px 14px",
-              marginBottom: 20,
-              fontSize: 12,
-              color: "#CC0000",
-              fontWeight: 600,
-            }}
-          >
-            <AlertCircle weight="bold" style={{ width: 15, height: 15, marginTop: 1, flexShrink: 0 }} />
-            <span>{error}</span>
-          </div>
-        )}
-
         {/* Form */}
-        <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
 
           {/* Full Name */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="flex flex-col gap-1.5">
             <label
               htmlFor="signup-name"
-              style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#888888" }}
+              className="text-[11px] font-bold uppercase tracking-wider text-[#555555] select-none"
             >
               Full Name
             </label>
-            <div style={{ position: "relative" }}>
+            <div className="relative">
               <User
-                weight="bold"
-                style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
+                weight="regular"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
               />
               <input
                 id="signup-name"
@@ -168,25 +110,24 @@ const Signup = () => {
                 autoComplete="name"
                 value={formData.full_name}
                 onChange={handleChange}
-                placeholder="Your full name"
-                style={{ height: 52, paddingLeft: 42, paddingRight: 16 }}
-                className={inputCls}
+                placeholder="Enter your full name"
+                className={AUTH_INPUT_CLASS}
               />
             </div>
           </div>
 
           {/* Email */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="flex flex-col gap-1.5">
             <label
               htmlFor="signup-email"
-              style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#888888" }}
+              className="text-[11px] font-bold uppercase tracking-wider text-[#555555] select-none"
             >
               Email Address
             </label>
-            <div style={{ position: "relative" }}>
+            <div className="relative">
               <EnvelopeSimple
-                weight="bold"
-                style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
+                weight="regular"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
               />
               <input
                 id="signup-email"
@@ -196,25 +137,24 @@ const Signup = () => {
                 autoComplete="email"
                 value={formData.email}
                 onChange={handleChange}
-                placeholder="your@email.com"
-                style={{ height: 52, paddingLeft: 42, paddingRight: 16 }}
-                className={inputCls}
+                placeholder="you@example.com"
+                className={AUTH_INPUT_CLASS}
               />
             </div>
           </div>
 
           {/* Password */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="flex flex-col gap-1.5">
             <label
               htmlFor="signup-password"
-              style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#888888" }}
+              className="text-[11px] font-bold uppercase tracking-wider text-[#555555] select-none"
             >
               Password
             </label>
-            <div style={{ position: "relative" }}>
+            <div className="relative">
               <LockSimple
-                weight="bold"
-                style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
+                weight="regular"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
               />
               <input
                 id="signup-password"
@@ -226,45 +166,35 @@ const Signup = () => {
                 value={formData.password}
                 onChange={handleChange}
                 placeholder="Minimum 6 characters"
-                style={{ height: 52, paddingLeft: 42, paddingRight: 48 }}
-                className={inputCls}
+                className={`${AUTH_INPUT_CLASS} pr-11`}
               />
               <button
                 type="button"
                 onClick={() => setShowPass(!showPassword)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                style={{
-                  position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-                  background: "none", border: "none", cursor: "pointer",
-                  color: "#AAAAAA", padding: 6, display: "flex", alignItems: "center", justifyContent: "center",
-                  minWidth: 32, minHeight: 32,
-                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 text-[#777777] hover:text-[#111111] rounded-lg transition flex items-center justify-center"
               >
                 {showPassword
-                  ? <EyeOff weight="bold" style={{ width: 16, height: 16 }} />
-                  : <Eye weight="bold" style={{ width: 16, height: 16 }} />}
+                  ? <EyeOff weight="regular" className="w-4 h-4" />
+                  : <Eye weight="regular" className="w-4 h-4" />}
               </button>
             </div>
 
             {/* Password strength */}
             {formData.password.length > 0 && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-                <div style={{ display: "flex", gap: 4, flex: 1 }}>
+              <div className="flex items-center gap-2 mt-1 select-none">
+                <div className="flex gap-1 flex-1">
                   {[1, 2, 3].map((lvl) => (
                     <div
                       key={lvl}
-                      style={{
-                        height: 3,
-                        flex: 1,
-                        borderRadius: 99,
-                        background: strength >= lvl ? strengthColors[strength] : "#EEEEEE",
-                        transition: "background 300ms",
-                      }}
+                      className={`h-1 flex-1 rounded-full transition-colors ${
+                        strength >= lvl ? strengthBarColors[strength] : "bg-[#E5E5E5]"
+                      }`}
                     />
                   ))}
                 </div>
                 {strength > 0 && (
-                  <span style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.07em", color: strengthTextColors[strength], flexShrink: 0 }}>
+                  <span className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${strengthTextColors[strength]}`}>
                     {strengthLabels[strength]}
                   </span>
                 )}
@@ -272,86 +202,49 @@ const Signup = () => {
             )}
           </div>
 
-          {/* reCAPTCHA */}
-          <div style={{ display: "flex", justifyContent: "center", marginBottom: 12, marginTop: 4 }}>
-            <ReCAPTCHA
-              sitekey={recaptchaSiteKey}
-              onChange={(token) => setCaptcha(token)}
-              theme="light"
-            />
-          </div>
+          {/* reCAPTCHA temporarily disabled */}
 
           {/* Create Account button */}
           <button
             type="submit"
             disabled={loading}
-            style={{
-              height: 52,
-              background: loading ? "#CC0000" : "#FF0000",
-              color: "#FFFFFF",
-              border: "none",
-              borderRadius: 12,
-              fontSize: 13,
-              fontWeight: 800,
-              textTransform: "uppercase",
-              letterSpacing: "0.08em",
-              cursor: loading ? "not-allowed" : "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-              opacity: loading ? 0.8 : 1,
-              transition: "background 150ms",
-              width: "100%",
-              marginTop: 4,
-            }}
-            onMouseEnter={(e) => { if (!loading) e.currentTarget.style.background = "#CC0000"; }}
-            onMouseLeave={(e) => { if (!loading) e.currentTarget.style.background = "#FF0000"; }}
+            className="w-full h-12 mt-1 bg-[#E00000] hover:bg-[#CC0000] disabled:opacity-60 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-xs active:scale-[0.99]"
           >
             {loading ? (
               <>
-                <span
-                  style={{
-                    width: 16, height: 16,
-                    border: "2.5px solid rgba(255,255,255,0.35)",
-                    borderTopColor: "#FFFFFF",
-                    borderRadius: "50%",
-                    animation: "cg39-auth-spin 0.7s linear infinite",
-                    flexShrink: 0,
-                  }}
-                />
-                Creating Account…
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>Creating Account…</span>
               </>
             ) : (
               <>
-                <UserPlus weight="bold" style={{ width: 16, height: 16 }} />
-                Create Account
+                <UserPlus weight="bold" className="w-4 h-4 shrink-0" />
+                <span>Create Account</span>
               </>
             )}
           </button>
 
+          <p className="text-[11px] text-[#777777] text-center leading-relaxed select-none">
+            By signing up, you agree to our{" "}
+            <Link to="/terms" className="text-[#444444] hover:text-[#111111] underline">Terms</Link>
+            {" "}and{" "}
+            <Link to="/privacy" className="text-[#444444] hover:text-[#111111] underline">Privacy Policy</Link>.
+          </p>
+
+          {/* Google sign-in temporarily disabled */}
+
         </form>
-      </div>
+      </AuthCard>
 
       {/* Below-card link */}
-      <p style={{ fontSize: 12, color: "#888888", marginTop: 20, textAlign: "center" }}>
+      <p className="text-xs text-[#666666] mt-5 text-center select-none">
         Already have an account?{" "}
         <Link
           to="/login"
-          style={{ color: "#FF0000", fontWeight: 800, textDecoration: "none", textTransform: "uppercase", fontSize: 11, letterSpacing: "0.06em" }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = "#CC0000")}
-          onMouseLeave={(e) => (e.currentTarget.style.color = "#FF0000")}
+          className="text-[#E00000] hover:text-[#B50000] font-extrabold uppercase tracking-wider transition"
         >
           Sign In
         </Link>
       </p>
-
-      <style>{`
-        @keyframes cg39-auth-spin {
-          from { transform: rotate(0deg); }
-          to   { transform: rotate(360deg); }
-        }
-      `}</style>
     </AuthLayout>
   );
 };

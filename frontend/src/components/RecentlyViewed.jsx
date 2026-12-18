@@ -32,7 +32,7 @@ const RecentlyViewed = () => {
   if (games.length === 0) return null;
 
   return (
-    <section className="py-8 px-4 sm:px-6 bg-white border-b border-[#E5E5E5] animate-fade-in">
+    <section className="py-8 px-4 sm:px-6 bg-[#F8F8F8] border-b border-[#E5E5E5] animate-fade-in">
       <div className="max-w-7xl mx-auto">
         
         {/* Header */}
@@ -61,7 +61,7 @@ const RecentlyViewed = () => {
             <Link
               key={game.id}
               to={`/games/${game.id}`}
-              className="bg-[#F8F8F8] rounded-2xl overflow-hidden border border-[#E5E5E5] hover:border-[#E10600]/30 hover:shadow-sm transition-all duration-200 flex flex-col hover:-translate-y-0.5 h-[220px]"
+              className="bg-white rounded-2xl overflow-hidden border border-[#E5E5E5] hover:border-[#E10600]/30 hover:shadow-sm transition-all duration-200 flex flex-col hover:-translate-y-0.5 h-[220px]"
             >
               <div className="h-28 overflow-hidden bg-black/5">
                 <img 

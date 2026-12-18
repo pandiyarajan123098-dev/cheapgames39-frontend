@@ -17,10 +17,10 @@ import {
   ArrowRight,
   Package,
   SquaresFour as LayoutDashboard,
-  GameController as Gamepad2,
   House as Home,
 } from "@phosphor-icons/react";
 import { FaWhatsapp } from "react-icons/fa";
+import { GameIcon as Gamepad2 } from "../components/PlatformBadge";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 
 const API =
@@ -347,7 +347,7 @@ const Contact = () => {
                     value={formData.name}
                     onChange={handleChange}
                     placeholder="e.g. Arun Kumar"
-                    className="w-full bg-[#0d0d0d] border border-white/8 rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/20 transition min-h-[48px]"
+                    className="w-full bg-[#F7F7F7] focus:bg-white border border-[#E5E5E5] rounded-xl px-4 py-3 text-sm text-[#111111] placeholder:text-[#999999] focus:outline-none focus:border-[#E00000] transition min-h-[48px]"
                   />
                 </div>
 
@@ -365,7 +365,7 @@ const Contact = () => {
                     value={formData.email}
                     onChange={handleChange}
                     placeholder="e.g. arun@email.com"
-                    className="w-full bg-[#0d0d0d] border border-white/8 rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/20 transition min-h-[48px]"
+                    className="w-full bg-[#F7F7F7] focus:bg-white border border-[#E5E5E5] rounded-xl px-4 py-3 text-sm text-[#111111] placeholder:text-[#999999] focus:outline-none focus:border-[#E00000] transition min-h-[48px]"
                   />
                 </div>
 
@@ -382,7 +382,7 @@ const Contact = () => {
                     value={formData.message}
                     onChange={handleChange}
                     placeholder="Describe your issue or question in detail…"
-                    className="w-full bg-[#0d0d0d] border border-white/8 rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/20 transition resize-none min-h-[140px]"
+                    className="w-full bg-[#F7F7F7] focus:bg-white border border-[#E5E5E5] rounded-xl px-4 py-3 text-sm text-[#111111] placeholder:text-[#999999] focus:outline-none focus:border-[#E00000] transition resize-none min-h-[140px]"
                   />
                 </div>
 

@@ -4,9 +4,10 @@ const cors = require("cors");
 const { createClient } = require("@supabase/supabase-js");
 const helmet = require("helmet");
 const path = require("path");
+const zlib = require("zlib");
+const crypto = require("crypto");
 const app = express();
 const rateLimit = require("express-rate-limit");
-app.disable("x-powered-by");
 
 // 🔥 Configure trust proxy for reverse proxies / load balancers (Cloudflare, Render, Vercel, Railway, etc.)
 app.set("trust proxy", 1);
@@ -120,7 +121,28 @@ const captchaLimiter = rateLimit({
   },
 });
 
-// 10. GLOBAL SAFETY FALLBACK (Safety net for unmetered routes)
+// 10. COUPONS & NEWSLETTER LIMITERS
+const couponLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 30 : 10000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many coupon attempts. Please try again later.",
+  },
+});
+
+const newsletterLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 10 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many subscription attempts. Please try again later.",
+  },
+});
+
+// 11. GLOBAL SAFETY FALLBACK (Safety net for unmetered routes)
 const globalFallbackLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isProd ? 2000 : 100000,
@@ -133,7 +155,8 @@ const globalFallbackLimiter = rateLimit({
 
 /* ================= IN-MEMORY CACHE ================= */
 const cacheStore = new Map();
-const CACHE_DURATION = 60 * 1000; // 1 minute cache duration
+const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache duration (invalidated on admin writes)
+const MAX_CACHE_ENTRIES = 200;
 
 const getCache = (key) => {
   const item = cacheStore.get(key);
@@ -147,6 +170,10 @@ const getCache = (key) => {
 
 const setCache = (key, data, durationMs = CACHE_DURATION) => {
   if (data === null || data === undefined) return;
+  if (!cacheStore.has(key) && cacheStore.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cacheStore.keys().next().value;
+    if (oldestKey !== undefined) cacheStore.delete(oldestKey);
+  }
   cacheStore.set(key, {
     data,
     expiry: Date.now() + durationMs,
@@ -163,22 +190,6 @@ const clearCache = (prefixOrKey) => {
       cacheStore.delete(key);
     }
   }
-};
-
-// Backward-compatibility bridge for existing cache access
-const cache = {
-  get games() { return getCache("games:default"); },
-  set games(val) { setCache("games:default", val); },
-  get gamesWithBanners() { return getCache("games:include_banners=true"); },
-  set gamesWithBanners(val) { setCache("games:include_banners=true", val); },
-  get categories() { return getCache("categories"); },
-  set categories(val) { setCache("categories", val); },
-  get settings() { return getCache("settings"); },
-  set settings(val) { setCache("settings", val); },
-  get platforms() { return getCache("platforms:unlocked"); },
-  set platforms(val) { setCache("platforms:unlocked", val); },
-  get categoriesTime() { return Date.now(); },
-  get settingsTime() { return Date.now(); },
 };
 
 /* =====================================================
@@ -204,11 +215,13 @@ app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-      const isLocal = origin.startsWith("http://localhost:") ||
-                      origin.startsWith("http://127.0.0.1:") ||
-                      /^http:\/\/192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
-                      /^http:\/\/10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
-                      /^http:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin);
+      const isLocal = !isProd && (
+        origin.startsWith("http://localhost:") ||
+        origin.startsWith("http://127.0.0.1:") ||
+        /^http:\/\/192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+        /^http:\/\/10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+        /^http:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin)
+      );
       if (isLocal || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
@@ -219,16 +232,38 @@ app.use(
   })
 );
 
-// 🔥 VERY IMPORTANT (You forgot this)
-app.use(express.json({ limit: "10mb" }));
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// Gzip compression for JSON/text payloads > 1KB
+app.use((req, res, next) => {
+  const acceptEncoding = req.headers["accept-encoding"] || "";
+  if (!acceptEncoding.includes("gzip")) return next();
 
-app.use(globalFallbackLimiter);
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    const raw = JSON.stringify(body);
+    if (!raw || raw.length < 1024 || res.headersSent) {
+      return origJson(body);
+    }
+    zlib.gzip(Buffer.from(raw), (err, compressed) => {
+      if (err || res.headersSent) {
+        return origJson(body);
+      }
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Vary", "Accept-Encoding");
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.send(compressed);
+    });
+  };
+  next();
+});
+
+app.use("/api/admin/upload", express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "1mb" }));
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 /* =====================================================
    ================= HEALTH CHECK ======================
 ===================================================== */
-app.get("/api/health", (req, res) => {
+app.get("/api/health", globalFallbackLimiter, (req, res) => {
   res.status(200).json({
     status: "ok",
     service: "CG39 Game Store API",
@@ -339,11 +374,14 @@ const verifyUser = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
-    if (!authHeader) {
+    if (!authHeader || typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    const token = authHeader.split(" ")[1];
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
 
     const {
       data: { user },
@@ -394,9 +432,44 @@ const verifyAdmin = async (req, res, next) => {
 
 const MAX_QUANTITY_PER_ITEM = 10;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isValidUUID(str) {
   return typeof str === "string" && UUID_REGEX.test(str);
+}
+
+function sanitizePostgrestTerm(val, maxLen = 100) {
+  if (typeof val !== "string") return "";
+  return val
+    .trim()
+    .slice(0, maxLen)
+    .replace(/[,()"\\*%_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isSafeImageUrl(url) {
+  if (!url) return true;
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith("/")) return !trimmed.startsWith("//");
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function scrubCustomerOrder(order) {
+  const copy = parseOrderFailsafe(order);
+  if (!copy) return copy;
+  delete copy.admin_notes;
+  if (copy.status !== "delivered" && copy.status !== "completed") {
+    delete copy.delivery_details;
+  }
+  return copy;
 }
 
 const validateUTR = (utr) => {
@@ -560,15 +633,35 @@ app.post("/api/verify-captcha", captchaLimiter, async (req, res) => {
    ===================== GAMES =========================
 ===================================================== */
 
+const ALLOWED_GAMES_QUERY_KEYS = [
+  "page",
+  "limit",
+  "search",
+  "category",
+  "platform",
+  "product_type",
+  "maxPrice",
+  "minSteamPrice",
+  "sortBy",
+  "is_new",
+  "is_bundle",
+  "include_banners",
+  "include_locked",
+  "fields",
+];
+
 const getGamesCacheKey = (query) => {
-  const keys = Object.keys(query || {}).sort();
-  const serialized = keys.map(k => `${k}=${String(query[k]).trim().toLowerCase()}`).join("&");
+  const serialized = ALLOWED_GAMES_QUERY_KEYS
+    .filter(k => query && query[k] !== undefined && query[k] !== "" && typeof query[k] === "string")
+    .map(k => `${k}=${query[k].trim().toLowerCase()}`)
+    .join("&");
   return `games:${serialized || "default"}`;
 };
 
 app.get("/api/games", publicReadLimiter, async (req, res) => {
   try {
-    const { page, limit, search, category, platform, product_type, maxPrice, minSteamPrice, sortBy, include_banners, include_locked } = req.query;
+    const { page, limit, search, category, platform, product_type, maxPrice, minSteamPrice, sortBy, is_new, is_bundle, include_banners, include_locked, fields } = req.query;
+    const isSummaryMode = fields === "summary";
 
     const cacheKey = getGamesCacheKey(req.query);
     const cached = getCache(cacheKey);
@@ -577,34 +670,38 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
       return res.status(200).json(cached);
     }
 
-    // Fetch Banner categories to exclude them if include_banners !== "true"
-    let bannerIds = [];
-    const { data: bannerCats } = await supabase
-      .from("categories")
-      .select("id")
-      .in("name", ["Banners", "Promo Banners"]);
-    if (bannerCats && bannerCats.length > 0) {
-      bannerIds = bannerCats.map(c => c.id);
+    // Parallelize banner category and unlocked platform lookups (reusing cached unlocked platforms if available)
+    const cachedUnlocked = include_locked !== "true" ? getCache("platforms:unlocked") : null;
+    const [bannerCatsRes, unlockedPlatsRes] = await Promise.all([
+      supabase.from("categories").select("id").in("name", ["Banners", "Promo Banners"]),
+      include_locked !== "true" && !cachedUnlocked
+        ? supabase.from("platforms").select("*").eq("is_active", true).eq("is_locked", false)
+        : Promise.resolve({ data: cachedUnlocked, error: null }),
+    ]);
+
+    if (bannerCatsRes.error) throw bannerCatsRes.error;
+    if (unlockedPlatsRes.error) throw unlockedPlatsRes.error;
+
+    if (include_locked !== "true" && !cachedUnlocked && Array.isArray(unlockedPlatsRes.data) && unlockedPlatsRes.data.length > 0) {
+      setCache("platforms:unlocked", unlockedPlatsRes.data, CACHE_DURATION);
     }
 
-    // Fetch unlocked platform IDs if include_locked is not requested
-    let unlockedPlatformIds = [];
-    if (include_locked !== "true") {
-      const { data: unlockedPlats } = await supabase
-        .from("platforms")
-        .select("id")
-        .eq("is_active", true)
-        .eq("is_locked", false);
-      if (unlockedPlats && unlockedPlats.length > 0) {
-        unlockedPlatformIds = unlockedPlats.map(p => p.id);
-      }
-    }
+    const bannerIds = (bannerCatsRes.data || []).map(c => c.id);
+    const unlockedPlatformIds = include_locked !== "true"
+      ? (unlockedPlatsRes.data || []).map(p => p.id)
+      : [];
 
     const isPaginated = page !== undefined || limit !== undefined;
-    const pageVal = parseInt(page, 10) || 0;
-    const limitVal = parseInt(limit, 10) || 12;
+    const parsedPage = parseInt(page, 10);
+    const parsedLimit = parseInt(limit, 10);
+    const pageVal = Number.isFinite(parsedPage) ? Math.max(0, Math.min(10000, parsedPage)) : 0;
+    const limitVal = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, parsedLimit)) : 12;
 
-    let query = supabase.from("games").select(`*, categories(name), platforms(*)`, isPaginated ? { count: "exact" } : {});
+    const selectClause = isSummaryMode
+      ? `id, title, price, steam_price, image_url, category_id, platform, platform_id, is_new, is_bundle, in_stock, display_order, created_at, description, categories(name), platforms(id, name, slug, account_type_label, is_locked)`
+      : `*, categories(name), platforms(*)`;
+
+    let query = supabase.from("games").select(selectClause, isPaginated ? { count: "exact" } : {});
 
     if (include_banners !== "true" && bannerIds.length > 0) {
       query = query.not("category_id", "in", `(${bannerIds.join(",")})`);
@@ -617,17 +714,17 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
         const emptyResult = isPaginated
           ? { games: [], total: 0, page: 0, limit: limitVal }
           : [];
-        setCache(cacheKey, emptyResult, CACHE_DURATION);
+        res.setHeader("Cache-Control", "no-store");
         return res.status(200).json(emptyResult);
       }
     }
 
     // Apply category filter (supports both UUID and name)
-    if (category) {
+    if (typeof category === "string" && category.trim()) {
       if (isValidUUID(category)) {
         query = query.eq("category_id", category);
       } else {
-        const catClean = String(category).trim().replace(/[,()"\\]/g, "");
+        const catClean = sanitizePostgrestTerm(category, 80);
         if (catClean.length > 0) {
           const { data: catDataList } = await supabase
             .from("categories")
@@ -645,11 +742,11 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
     }
 
     // Apply platform filter (database-driven lookup)
-    if (platform) {
+    if (typeof platform === "string" && platform.trim()) {
       if (isValidUUID(platform)) {
         query = query.eq("platform_id", platform);
       } else {
-        const platClean = String(platform).trim().replace(/[,()"\\]/g, "");
+        const platClean = sanitizePostgrestTerm(platform, 80);
         if (platClean.length > 0) {
           const { data: platDataList } = await supabase
             .from("platforms")
@@ -666,6 +763,7 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
                 ? { games: [], total: 0, page: pageVal, limit: limitVal }
                 : [];
               setCache(cacheKey, emptyResult, CACHE_DURATION);
+              res.setHeader("Cache-Control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60");
               return res.status(200).json(emptyResult);
             }
             query = query.eq("platform_id", platData.id);
@@ -706,9 +804,27 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
       }
     }
 
-    // Apply search query (sanitized against PostgREST operator characters)
-    if (search) {
-      const q = String(search).trim().replace(/[,()"\\]/g, " ").replace(/\s+/g, " ").trim();
+    // Apply latest / combo filters
+    if (is_new === "true") {
+      query = query.eq("is_new", true);
+    }
+    if (is_bundle === "true") {
+      const { data: bundleCat } = await supabase
+        .from("categories")
+        .select("id")
+        .ilike("name", "Bundle games")
+        .limit(1)
+        .maybeSingle();
+      if (bundleCat?.id) {
+        query = query.or(`is_bundle.eq.true,category_id.eq.${bundleCat.id}`);
+      } else {
+        query = query.eq("is_bundle", true);
+      }
+    }
+
+    // Apply search query (sanitized against PostgREST operator characters and wildcards)
+    if (typeof search === "string" && search.trim()) {
+      const q = sanitizePostgrestTerm(search, 100);
       if (q.length > 0) {
         query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
       }
@@ -727,6 +843,17 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
       query = query.order("display_order", { ascending: true });
     }
 
+    const shapeSummaryRows = (rows) => {
+      if (!isSummaryMode || !Array.isArray(rows)) return rows || [];
+      return rows.map((row) => {
+        const catName = row.categories?.name?.toLowerCase();
+        const keepDescription = Boolean(row.is_bundle || catName === "banners");
+        if (keepDescription) return row;
+        const { description, ...rest } = row;
+        return rest;
+      });
+    };
+
     if (isPaginated) {
       const from = pageVal * limitVal;
       const to = from + limitVal - 1;
@@ -735,22 +862,29 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
       const { data, count, error } = await query;
       if (error) throw error;
 
+      const shapedData = shapeSummaryRows(data);
       const responsePayload = {
-        games: data || [],
-        total: count !== null && count !== undefined ? count : (data ? data.length : 0),
+        games: shapedData,
+        total: count !== null && count !== undefined ? count : shapedData.length,
         page: pageVal,
         limit: limitVal,
       };
 
-      setCache(cacheKey, responsePayload, CACHE_DURATION);
+      const hasFilters = Boolean(search || category || platform || product_type || maxPrice || minSteamPrice || is_new || is_bundle);
+      if (shapedData.length > 0 || hasFilters) {
+        setCache(cacheKey, responsePayload, CACHE_DURATION);
+      }
       res.setHeader("Cache-Control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60");
       return res.status(200).json(responsePayload);
     } else {
       const { data, error } = await query;
       if (error) throw error;
 
-      const responsePayload = data || [];
-      setCache(cacheKey, responsePayload, CACHE_DURATION);
+      const responsePayload = shapeSummaryRows(data);
+      const hasFilters = Boolean(search || category || platform || product_type || maxPrice || minSteamPrice || is_new || is_bundle);
+      if (responsePayload.length > 0 || hasFilters) {
+        setCache(cacheKey, responsePayload, CACHE_DURATION);
+      }
       res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
       return res.status(200).json(responsePayload);
     }
@@ -765,6 +899,13 @@ app.get("/api/games/:id", publicReadLimiter, async (req, res) => {
     if (!isValidUUID(req.params.id)) {
       return res.status(400).json({ error: "Invalid Game ID" });
     }
+    const cacheKey = `game:${req.params.id}`;
+    const cached = getCache(cacheKey);
+    if (cached) {
+      res.setHeader("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+      return res.status(200).json(cached);
+    }
+
     const { data, error } = await supabase
       .from("games")
       .select(`*, categories(name), platforms(*)`)
@@ -776,15 +917,17 @@ app.get("/api/games/:id", publicReadLimiter, async (req, res) => {
     }
 
     // If game's platform is locked, mark is_platform_locked
-    if (data.platforms && data.platforms.is_locked) {
-      return res.status(200).json({
-        ...data,
-        is_platform_locked: true,
-        locked_platform_name: data.platforms.name || data.platform
-      });
-    }
+    const payload = (data.platforms && data.platforms.is_locked)
+      ? {
+          ...data,
+          is_platform_locked: true,
+          locked_platform_name: data.platforms.name || data.platform
+        }
+      : data;
 
-    res.status(200).json(data);
+    setCache(cacheKey, payload, CACHE_DURATION);
+    res.setHeader("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+    res.status(200).json(payload);
   } catch (err) {
     console.error("Fetch game error:", err.message);
     res.status(500).json({ error: "Server error" });
@@ -897,6 +1040,86 @@ app.delete("/api/wishlist/:gameId", wishlistMutationLimiter, verifyUser, async (
    ===================== REVIEWS =======================
 ===================================================== */
 
+/* ================= STORE REVIEWS SUMMARY ENDPOINT ================= */
+app.get("/api/reviews/summary", publicReadLimiter, async (req, res) => {
+  try {
+    const { data: reviews, error: reviewErr } = await supabase
+      .from("reviews")
+      .select("id, game_id, user_id, rating, comment, status, created_at")
+      .order("created_at", { ascending: false });
+
+    if (reviewErr) throw reviewErr;
+
+    const visibleReviews = (reviews || []).filter(
+      (r) => r.status === "approved" || r.status === null || r.status === undefined
+    );
+
+    const totalReviews = visibleReviews.length;
+    if (totalReviews === 0) {
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      return res.status(200).json({
+        averageRating: 0,
+        totalReviews: 0,
+        distribution: [0, 0, 0, 0, 0],
+        recentReviews: [],
+      });
+    }
+
+    const distribution = [0, 0, 0, 0, 0];
+    let ratingSum = 0;
+    visibleReviews.forEach((r) => {
+      const rating = Math.max(1, Math.min(5, Math.round(Number(r.rating) || 0)));
+      ratingSum += Number(r.rating) || 0;
+      distribution[rating - 1] += 1;
+    });
+
+    const averageRating = Number((ratingSum / totalReviews).toFixed(1));
+    const topReviews = visibleReviews.slice(0, 12);
+
+    const userIds = [...new Set(topReviews.map((r) => r.user_id).filter(Boolean))];
+    const gameIds = [...new Set(topReviews.map((r) => r.game_id).filter(Boolean))];
+
+    const [profilesRes, gamesRes] = await Promise.all([
+      userIds.length > 0
+        ? supabase.from("profiles").select("id, full_name").in("id", userIds)
+        : Promise.resolve({ data: [] }),
+      gameIds.length > 0
+        ? supabase.from("games").select("id, title").in("id", gameIds)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const profilesMap = {};
+    (profilesRes.data || []).forEach((p) => {
+      profilesMap[p.id] = p.full_name;
+    });
+
+    const gamesMap = {};
+    (gamesRes.data || []).forEach((g) => {
+      gamesMap[g.id] = g.title;
+    });
+
+    const recentReviews = topReviews.map(({ user_id, ...rest }) => ({
+      ...rest,
+      is_verified: true,
+      game_title: gamesMap[rest.game_id] || "Store Purchase",
+      profiles: {
+        full_name: profilesMap[user_id] || "Verified Customer",
+      },
+    }));
+
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    res.status(200).json({
+      averageRating,
+      totalReviews,
+      distribution,
+      recentReviews,
+    });
+  } catch (err) {
+    console.error("Reviews summary fetch error:", err.message);
+    res.status(500).json({ error: "Failed to fetch reviews summary" });
+  }
+});
+
 /* ================= BATCH REVIEWS ENDPOINT ================= */
 app.get("/api/reviews/batch", publicReadLimiter, async (req, res) => {
   try {
@@ -905,20 +1128,21 @@ app.get("/api/reviews/batch", publicReadLimiter, async (req, res) => {
       return res.status(200).json([]);
     }
     const ids = gameIds.split(",");
-    const validIds = ids.filter(isValidUUID);
+    const validIds = [...new Set(ids.filter(isValidUUID))].slice(0, 50);
     if (validIds.length === 0) {
       return res.status(200).json([]);
     }
 
     const { data: reviews, error: reviewErr } = await supabase
       .from("reviews")
-      .select("*")
+      .select("id, game_id, user_id, rating, comment, status, created_at")
       .in("game_id", validIds)
       .order("created_at", { ascending: false });
 
     if (reviewErr) throw reviewErr;
 
     if (!reviews || reviews.length === 0) {
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
       return res.status(200).json([]);
     }
 
@@ -938,19 +1162,17 @@ app.get("/api/reviews/batch", publicReadLimiter, async (req, res) => {
       }
     }
 
-    const reviewsWithProfiles = reviews.map(r => ({
-      ...r,
-      is_verified: true, // simplified fallback for batch
-      profiles: {
-        full_name: profilesMap[r.user_id] || "Verified Customer"
-      }
-    }));
-
     // Filter reviews using strict visibility rules:
     // - "approved" / null / undefined -> public
-    const visibleReviews = reviewsWithProfiles.filter(r => {
-      return r.status === "approved" || r.status === null || r.status === undefined;
-    });
+    const visibleReviews = reviews
+      .filter(r => r.status === "approved" || r.status === null || r.status === undefined)
+      .map(({ user_id, ...rest }) => ({
+        ...rest,
+        is_verified: true,
+        profiles: {
+          full_name: profilesMap[user_id] || "Verified Customer"
+        }
+      }));
 
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     res.status(200).json(visibleReviews);
@@ -967,13 +1189,14 @@ app.get("/api/reviews/:gameId", publicReadLimiter, async (req, res) => {
     }
     const { data: reviews, error: reviewErr } = await supabase
       .from("reviews")
-      .select("*")
+      .select("id, game_id, user_id, rating, comment, status, created_at")
       .eq("game_id", req.params.gameId)
       .order("created_at", { ascending: false });
 
     if (reviewErr) throw reviewErr;
 
     if (!reviews || reviews.length === 0) {
+      res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
       return res.status(200).json([]);
     }
 
@@ -982,75 +1205,67 @@ app.get("/api/reviews/:gameId", publicReadLimiter, async (req, res) => {
     const verifiedUsers = new Set();
     
     if (userIds.length > 0) {
-      // Fetch profile names
-      const { data: profiles, error: profileErr } = await supabase
-        .from("profiles")
-        .select("id, full_name")
-        .in("id", userIds);
-        
-      if (!profileErr && profiles) {
-        profiles.forEach(p => {
+      const [profilesRes, ordersRes] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("id, full_name")
+          .in("id", userIds),
+        supabase
+          .from("orders")
+          .select("user_id, order_items!inner(game_id)")
+          .in("user_id", userIds)
+          .in("status", ["completed", "delivered", "paid"])
+          .eq("order_items.game_id", req.params.gameId),
+      ]);
+
+      if (!profilesRes.error && profilesRes.data) {
+        profilesRes.data.forEach(p => {
           profilesMap[p.id] = p.full_name;
         });
       }
 
-      // Query database to see if these users purchased the current game in paid/completed orders
-      const { data: orders, error: orderErr } = await supabase
-        .from("orders")
-        .select(`
-          user_id,
-          status,
-          order_items (
-            game_id
-          )
-        `)
-        .in("user_id", userIds)
-        .in("status", ["completed", "delivered", "paid"]);
-
-      if (!orderErr && orders) {
-        orders.forEach(o => {
-          if (o.order_items) {
-            o.order_items.forEach(item => {
-              if (String(item.game_id) === String(req.params.gameId)) {
-                verifiedUsers.add(o.user_id);
-              }
-            });
-          }
+      if (!ordersRes.error && ordersRes.data) {
+        ordersRes.data.forEach(o => {
+          if (o.user_id) verifiedUsers.add(o.user_id);
         });
       }
     }
 
-    const reviewsWithProfiles = reviews.map(r => ({
-      ...r,
-      is_verified: verifiedUsers.has(r.user_id),
-      profiles: {
-        full_name: profilesMap[r.user_id] || "Verified Customer"
-      }
-    }));
-
     // Optionally check if a user is logged in (to let them see their own pending/rejected reviews)
     let loggedInUserId = null;
     const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.split(" ")[1];
-      try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        loggedInUserId = decoded.id;
-      } catch (err) {
-        // Ignore invalid token, fallback to guest
+    if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        try {
+          const { data: { user: authUser } } = await supabase.auth.getUser(token);
+          if (authUser) loggedInUserId = authUser.id;
+        } catch {
+          // Ignore invalid token, fallback to guest
+        }
       }
     }
 
-    // Filter reviews using strict visibility rules:
-    // - "approved" / null / undefined -> public (visible to everyone)
-    // - "pending" or "rejected" -> visible only to the author who submitted it
-    const visibleReviews = reviewsWithProfiles.filter(r => {
-      if (r.status === "approved" || r.status === null || r.status === undefined) {
-        return true;
-      }
-      return loggedInUserId && String(r.user_id) === String(loggedInUserId);
-    });
+    // Filter reviews using strict visibility rules and strip user_id from public response
+    const visibleReviews = reviews
+      .filter(r => {
+        if (r.status === "approved" || r.status === null || r.status === undefined) {
+          return true;
+        }
+        return loggedInUserId && String(r.user_id) === String(loggedInUserId);
+      })
+      .map(({ user_id, ...rest }) => ({
+        ...rest,
+        is_verified: verifiedUsers.has(user_id),
+        profiles: {
+          full_name: profilesMap[user_id] || "Verified Customer"
+        }
+      }));
 
+    res.setHeader(
+      "Cache-Control",
+      loggedInUserId ? "private, no-store" : "public, max-age=30, stale-while-revalidate=120"
+    );
     res.status(200).json(visibleReviews);
   } catch (err) {
     console.error("Review fetch error:", err.message);
@@ -1229,28 +1444,32 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       return res.status(400).json({ error: "ZIP code too long" });
     }
 
-    // --- Items Validation ---
+    // --- Items Validation & Aggregation ---
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: "Order must contain at least one item" });
     }
     if (items.length > 50) {
       return res.status(400).json({ error: "Too many items in order" });
     }
+    const aggregatedQuantities = new Map();
     for (const item of items) {
-      if (!item.game_id || !isValidUUID(String(item.game_id))) {
+      if (!item || !item.game_id || !isValidUUID(String(item.game_id))) {
         return res.status(400).json({ error: "Invalid game ID in order" });
       }
       const qty = Number(item.quantity);
       if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QUANTITY_PER_ITEM) {
         return res.status(400).json({ error: `Quantity must be between 1 and ${MAX_QUANTITY_PER_ITEM}` });
       }
+      const key = String(item.game_id);
+      const totalQty = (aggregatedQuantities.get(key) || 0) + qty;
+      if (totalQty > MAX_QUANTITY_PER_ITEM) {
+        return res.status(400).json({ error: `Total quantity per game cannot exceed ${MAX_QUANTITY_PER_ITEM}` });
+      }
+      aggregatedQuantities.set(key, totalQty);
     }
 
     // --- P1: SERVER-SIDE PRICE CALCULATION ---
-
-    // --- P1: SERVER-SIDE PRICE CALCULATION ---
-    // Extract unique game IDs requested
-    const gameIds = [...new Set(items.map(i => i.game_id))];
+    const gameIds = [...aggregatedQuantities.keys()];
 
     // Query actual prices from database — never trust client prices
     const { data: gamesFromDb, error: gamesError } = await supabase
@@ -1263,91 +1482,69 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
       return res.status(500).json({ error: "Failed to validate order items" });
     }
 
-    // Build a lookup map from the database results
     const gameMap = {};
     for (const g of (gamesFromDb || [])) {
       gameMap[g.id] = g;
     }
 
-    // Validate every requested game and compute server-side totals
     const validatedItems = [];
     let serverTotal = 0;
 
-    for (const item of items) {
-      const game = gameMap[item.game_id];
+    for (const [gameId, qty] of aggregatedQuantities.entries()) {
+      const game = gameMap[gameId];
 
-      // Game must exist
       if (!game) {
-        return res.status(400).json({ error: `Game not found: ${item.game_id}` });
+        return res.status(400).json({ error: `Game not found: ${gameId}` });
       }
 
-      // Check if platform is locked
       if (game.platforms && game.platforms.is_locked) {
         return res.status(400).json({
           error: `The product "${game.title}" is currently unavailable because the ${game.platforms.name} platform is temporarily locked. Please remove it from your cart to proceed.`
         });
       }
 
-      // Game must be in stock
       if (game.in_stock === false) {
         return res.status(400).json({ error: `Game is out of stock: ${game.title}` });
       }
 
-      // Price must be a positive number in the database
       if (!game.price || game.price <= 0) {
         return res.status(400).json({ error: `Invalid price configuration for: ${game.title}` });
       }
 
-      const qty = Number(item.quantity);
-      const trustedPrice = Number(game.price); // ← ONLY the DB price is used
+      const trustedPrice = Number(game.price);
       const lineTotal = trustedPrice * qty;
 
       validatedItems.push({
-        game_id: item.game_id,
+        game_id: gameId,
         quantity: qty,
-        price: trustedPrice, // ← DB price stored in order_items
+        price: trustedPrice,
       });
 
       serverTotal += lineTotal;
     }
 
-    // Round to 2 decimal places to avoid floating-point errors
     serverTotal = Math.round(serverTotal * 100) / 100;
 
     if (serverTotal <= 0) {
       return res.status(400).json({ error: "Order total must be greater than zero" });
     }
 
-    const insertPayload = {
-      user_id: req.user.id,
-      billing_name: billing_name.trim(),
-      billing_email: billing_email.trim().toLowerCase(),
-      billing_phone: billing_phone ? billing_phone.trim() : null,
-      billing_address: billing_address ? billing_address.trim() : null,
-      billing_city: billing_city ? billing_city.trim() : null,
-      billing_zip: billing_zip ? billing_zip.trim() : null,
-      total_price: serverTotal,   // ← ONLY the server-calculated total is stored
-      status: "pending_payment",
-    };
-
-    if (idempotency_key && isValidUUID(idempotency_key)) {
-      insertPayload.idempotency_key = idempotency_key;
-    }
+    const safeIdempotencyKey = idempotency_key && isValidUUID(idempotency_key) ? idempotency_key : null;
 
     const { data: orderData, error: orderError } = await supabase.rpc("create_order_atomic", {
       p_user_id: req.user.id,
-      p_billing_name: billing_name,
-      p_billing_email: billing_email,
-      p_billing_phone: billing_phone || null,
-      p_billing_address: billing_address || null,
-      p_billing_city: billing_city || null,
-      p_billing_zip: billing_zip || null,
-      p_idempotency_key: idempotency_key || null,
+      p_billing_name: billing_name.trim(),
+      p_billing_email: billing_email.trim().toLowerCase(),
+      p_billing_phone: billing_phone ? billing_phone.trim() : null,
+      p_billing_address: billing_address ? billing_address.trim() : null,
+      p_billing_city: billing_city ? billing_city.trim() : null,
+      p_billing_zip: billing_zip ? billing_zip.trim() : null,
+      p_idempotency_key: safeIdempotencyKey,
       p_items: validatedItems,
     });
 
     if (orderError) {
-      if (orderError.code === "23505" || orderError.message.includes("idempotency_key")) {
+      if (safeIdempotencyKey && (orderError.code === "23505" || (orderError.message && orderError.message.includes("idempotency_key")))) {
         const { data: existingOrder, error: fetchErr } = await supabase
           .from("orders")
           .select(`
@@ -1362,21 +1559,26 @@ app.post("/api/orders", orderLimiter, verifyUser, async (req, res) => {
               )
             )
           `)
-          .eq("idempotency_key", idempotency_key)
+          .eq("idempotency_key", safeIdempotencyKey)
+          .eq("user_id", req.user.id)
           .maybeSingle();
 
         if (!fetchErr && existingOrder) {
-          return res.status(200).json(parseOrderFailsafe(existingOrder));
+          return res.status(200).json(scrubCustomerOrder(existingOrder));
         }
       }
       console.error("Order creation RPC error:", orderError.message);
-      return res.status(400).json({ error: orderError.message || "Failed to create order" });
+      return res.status(400).json({ error: "Failed to create order" });
     }
 
-    res.status(201).json(parseOrderFailsafe(orderData));
+    if (orderData && orderData.user_id && orderData.user_id !== req.user.id) {
+      return res.status(409).json({ error: "Idempotency key conflict. Please retry checkout." });
+    }
+
+    res.status(201).json(scrubCustomerOrder(orderData));
   } catch (err) {
     console.error("Order create error:", err.message);
-    res.status(500).json({ error: err.message || "Failed to create order" });
+    res.status(500).json({ error: "Failed to create order" });
   }
 });
 
@@ -1494,7 +1696,7 @@ app.put("/api/orders/:id", orderLimiter, verifyUser, async (req, res) => {
       throw error;
     }
 
-    res.status(200).json(parseOrderFailsafe(data));
+    res.status(200).json(scrubCustomerOrder(data));
   } catch (err) {
     console.error("Order update error:", err.message);
     res.status(500).json({
@@ -1528,14 +1730,7 @@ app.get("/api/orders/user", userReadLimiter, verifyUser, async (req, res) => {
 
     if (error) throw error;
 
-    const scrubbedData = (data || []).map(o => {
-      const copy = parseOrderFailsafe(o);
-      delete copy.admin_notes;
-      if (copy.status !== "delivered" && copy.status !== "completed") {
-        delete copy.delivery_details;
-      }
-      return copy;
-    });
+    const scrubbedData = (data || []).map(scrubCustomerOrder);
 
     res.status(200).json(scrubbedData);
   } catch (err) {
@@ -1588,11 +1783,7 @@ app.get("/api/orders/:id", userReadLimiter, verifyUser, async (req, res) => {
       return res.status(404).json({ error: "Order not found" });
     }
 
-    const parsedData = parseOrderFailsafe(data);
-    delete parsedData.admin_notes;
-    if (parsedData.status !== "delivered" && parsedData.status !== "completed") {
-      delete parsedData.delivery_details;
-    }
+    const parsedData = scrubCustomerOrder(data);
 
     res.status(200).json(parsedData);
   } catch (err) {
@@ -1860,7 +2051,7 @@ app.put("/api/admin/orders/:id", verifyUser, verifyAdmin, async (req, res) => {
         });
       }
       console.error("Admin order update DB error:", updateRes.error.message);
-      return res.status(500).json({ error: `Database error: ${updateRes.error.message}` });
+      return res.status(500).json({ error: "Failed to update order" });
     }
 
     // Log administrative action (Audit Logging)
@@ -1983,6 +2174,9 @@ app.post("/api/admin/categories", verifyUser, verifyAdmin, async (req, res) => {
 app.put("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) => {
   try {
     const catId = req.params.id;
+    if (!isValidUUID(catId)) {
+      return res.status(400).json({ error: "Invalid category ID" });
+    }
     const { name } = req.body;
     
     if (!name || typeof name !== "string" || name.trim().length < 2) {
@@ -2041,6 +2235,9 @@ app.put("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) =
 app.delete("/api/admin/categories/:id", verifyUser, verifyAdmin, async (req, res) => {
   try {
     const catId = req.params.id;
+    if (!isValidUUID(catId)) {
+      return res.status(400).json({ error: "Invalid category ID" });
+    }
 
     // Check if there are games referencing this category
     const { count, error: gameCountErr } = await supabase
@@ -2264,7 +2461,7 @@ app.put("/api/admin/reviews/:id/status", verifyUser, verifyAdmin, async (req, re
     // Fetch existing review before update
     const { data: existingReview } = await supabase
       .from("reviews")
-      .select("rating, review_text, game_id, user_id, status")
+      .select("rating, comment, game_id, user_id, status")
       .eq("id", id)
       .maybeSingle();
 
@@ -2351,19 +2548,24 @@ app.delete("/api/admin/reviews/:id", verifyUser, verifyAdmin, async (req, res) =
 
 app.get("/api/admin/stats", verifyUser, verifyAdmin, async (req, res) => {
   try {
-    // 1. Get counts
-    const { count: productsCount } = await supabase.from("games").select("id", { count: "exact", head: true });
-    const { count: usersCount } = await supabase.from("profiles").select("id", { count: "exact", head: true });
-    const { data: allOrders, error: ordErr } = await supabase.from("orders").select("total_price, status");
+    const [
+      { count: productsCount },
+      { count: usersCount },
+      { data: allOrders, error: ordErr },
+      { data: recentReviews },
+    ] = await Promise.all([
+      supabase.from("games").select("id", { count: "exact", head: true }),
+      supabase.from("profiles").select("id", { count: "exact", head: true }),
+      supabase.from("orders").select("total_price, status"),
+      supabase.from("reviews").select("rating").limit(10),
+    ]);
 
     if (ordErr) throw ordErr;
 
-    const ordersCount = allOrders.length;
-    const completedOrders = allOrders.filter(o => o.status === "completed" || o.status === "paid" || o.status === "delivered");
+    const ordersCount = (allOrders || []).length;
+    const completedOrders = (allOrders || []).filter(o => o.status === "completed" || o.status === "paid" || o.status === "delivered");
     const totalRevenue = completedOrders.reduce((sum, o) => sum + (o.total_price || 0), 0);
 
-    // 2. Get recent reviews count or average rating
-    const { data: recentReviews } = await supabase.from("reviews").select("rating").limit(10);
     const avgRating = recentReviews && recentReviews.length ? (recentReviews.reduce((sum, r) => sum + r.rating, 0) / recentReviews.length).toFixed(1) : 4.8;
 
     res.status(200).json({
@@ -2386,19 +2588,21 @@ app.get("/api/admin/stats", verifyUser, verifyAdmin, async (req, res) => {
 app.post("/api/contact", contactLimiter, async (req, res) => {
   try {
     const { name, email, message } = req.body;
-    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    
-    if (!email || !EMAIL_REGEX.test(email.trim())) {
+
+    if (!email || typeof email !== "string" || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
       return res.status(400).json({ error: "Please enter a valid email address." });
     }
-    if (!message || message.trim().length < 5) {
-      return res.status(400).json({ error: "Please enter a message with at least 5 characters." });
+    if (!message || typeof message !== "string" || message.trim().length < 5 || message.trim().length > 2000) {
+      return res.status(400).json({ error: "Please enter a message between 5 and 2000 characters." });
+    }
+    if (name !== undefined && name !== null && (typeof name !== "string" || name.trim().length > 100)) {
+      return res.status(400).json({ error: "Name must be 100 characters or fewer." });
     }
 
     const { error } = await supabase
       .from("contact_message")
       .insert([{
-        name: (name || "Guest").trim(),
+        name: (name && typeof name === "string" ? name : "Guest").trim() || "Guest",
         email: email.trim().toLowerCase(),
         message: message.trim()
       }]);
@@ -2415,6 +2619,61 @@ app.post("/api/contact", contactLimiter, async (req, res) => {
   }
 });
 
+app.post("/api/feedback", contactLimiter, async (req, res) => {
+  try {
+    const { type, category, rating, game_title, name, email, message } = req.body;
+
+    const cleanType = type === "suggestion" ? "Suggestion" : "Feedback";
+    const cleanCategory = typeof category === "string" ? category.trim().slice(0, 60) : "";
+    const cleanGameTitle = typeof game_title === "string" ? game_title.trim().slice(0, 120) : "";
+    const parsedRating = rating !== undefined && rating !== null && rating !== ""
+      ? Math.max(1, Math.min(5, parseInt(rating, 10) || 0))
+      : 0;
+
+    if (!email || typeof email !== "string" || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+    if (!message || typeof message !== "string" || message.trim().length < 5 || message.trim().length > 2000) {
+      return res.status(400).json({ error: "Please enter at least 5 characters (max 2000)." });
+    }
+    if (name !== undefined && name !== null && (typeof name !== "string" || name.trim().length > 100)) {
+      return res.status(400).json({ error: "Name must be 100 characters or fewer." });
+    }
+
+    const headerTags = [cleanType];
+    if (cleanCategory) headerTags.push(cleanCategory);
+    if (cleanType === "Feedback" && parsedRating >= 1 && parsedRating <= 5) {
+      headerTags.push(`Rating: ${parsedRating}/5`);
+    }
+
+    const gameLine = cleanGameTitle ? `Requested Game: ${cleanGameTitle}\n` : "";
+    const formattedMessage = `[${headerTags.join(" · ")}]\n${gameLine}${message.trim()}`;
+
+    const { error } = await supabase
+      .from("contact_message")
+      .insert([{
+        name: (name && typeof name === "string" ? name : "Guest").trim() || "Guest",
+        email: email.trim().toLowerCase(),
+        message: formattedMessage
+      }]);
+
+    if (error) {
+      console.error("Feedback DB insert error:", error.message);
+      return res.status(500).json({ error: "Failed to submit feedback. Please try again." });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: cleanType === "Suggestion"
+        ? "Thank you! Your suggestion has been received."
+        : "Thank you! Your feedback has been received."
+    });
+  } catch (err) {
+    console.error("Feedback form error:", err.message);
+    return res.status(500).json({ error: "Failed to submit feedback. Please try again." });
+  }
+});
+
 /* =====================================================
    ================= SERVER START ======================
 ===================================================== */
@@ -2422,7 +2681,6 @@ app.post("/api/contact", contactLimiter, async (req, res) => {
 const PORT = process.env.PORT || 5000;
 
 app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
-  console.log("DEBUG POST /api/games body:", JSON.stringify(req.body, null, 2));
   try {
   const {
     title,
@@ -2439,12 +2697,16 @@ app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
     platform_id
   } = req.body;
 
-    if (!title || title.trim().length < 2) {
+    if (!title || typeof title !== "string" || title.trim().length < 2 || title.trim().length > 200) {
       return res.status(400).json({ error: "Invalid title" });
     }
 
-    if (!category_id) {
-      return res.status(400).json({ error: "Category required" });
+    if (!category_id || !isValidUUID(category_id)) {
+      return res.status(400).json({ error: "Valid category ID required" });
+    }
+
+    if (image_url && !isSafeImageUrl(image_url)) {
+      return res.status(400).json({ error: "Invalid image URL" });
     }
 
     // Check if category is a banner/promo banner category
@@ -2459,12 +2721,20 @@ app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
       catRecord.name.toLowerCase() === "promo banners"
     );
 
+    const hasSteamPrice =
+      steam_price !== undefined &&
+      steam_price !== null &&
+      String(steam_price).trim() !== "";
+
     if (!isBannerCategory) {
-      if (!price || parseFloat(price) <= 0) {
+      if (!price || Number.isNaN(parseFloat(price)) || parseFloat(price) <= 0) {
         return res.status(400).json({ error: "Invalid price" });
       }
-      if (!steam_price || parseFloat(steam_price) <= 0) {
-        return res.status(400).json({ error: "Invalid steam price" });
+      if (hasSteamPrice) {
+        const parsedSteam = parseFloat(steam_price);
+        if (Number.isNaN(parsedSteam) || parsedSteam <= 0) {
+          return res.status(400).json({ error: "Invalid steam price" });
+        }
       }
     }
 
@@ -2497,7 +2767,7 @@ app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
     const insertPayload = {
       title: title.trim(),
       description: description ? description.trim() : null,
-      steam_price: isBannerCategory ? null : (steam_price ? parseFloat(steam_price) : null),
+      steam_price: isBannerCategory ? null : (hasSteamPrice ? parseFloat(steam_price) : null),
       price: isBannerCategory ? 0 : parseFloat(price),
       category_id: category_id,
       image_url: image_url ? image_url.trim() : null,
@@ -2540,6 +2810,7 @@ app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
     });
 
     clearCache("games");
+    clearCache("game:");
     res.status(201).json({
       ...insertRes.data,
       platform: insertRes.data.platform || selectedPlatformName
@@ -2547,12 +2818,11 @@ app.post("/api/games", verifyUser, verifyAdmin, async (req, res) => {
 
   } catch (err) {
     console.error("Create game error:", err);
-    res.status(500).json({ error: err.message || "Failed to create game" });
+    res.status(500).json({ error: "Failed to create game" });
   }
 });
 
 app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
-  console.log("DEBUG PUT /api/games body:", JSON.stringify(req.body, null, 2));
   try {
     const { id } = req.params;
     if (!isValidUUID(id)) {
@@ -2581,12 +2851,16 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       platform_id
     } = req.body;
 
-    if (!title || title.trim().length < 2) {
+    if (!title || typeof title !== "string" || title.trim().length < 2 || title.trim().length > 200) {
       return res.status(400).json({ error: "Invalid title" });
     }
 
-    if (!category_id) {
-      return res.status(400).json({ error: "Category required" });
+    if (!category_id || !isValidUUID(category_id)) {
+      return res.status(400).json({ error: "Valid category ID required" });
+    }
+
+    if (image_url && !isSafeImageUrl(image_url)) {
+      return res.status(400).json({ error: "Invalid image URL" });
     }
 
     // Check if category is a banner/promo banner category
@@ -2601,12 +2875,20 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
       catRecord.name.toLowerCase() === "promo banners"
     );
 
+    const hasSteamPrice =
+      steam_price !== undefined &&
+      steam_price !== null &&
+      String(steam_price).trim() !== "";
+
     if (!isBannerCategory) {
-      if (!price || parseFloat(price) <= 0) {
+      if (!price || Number.isNaN(parseFloat(price)) || parseFloat(price) <= 0) {
         return res.status(400).json({ error: "Invalid price" });
       }
-      if (!steam_price || parseFloat(steam_price) <= 0) {
-        return res.status(400).json({ error: "Invalid steam price" });
+      if (hasSteamPrice) {
+        const parsedSteam = parseFloat(steam_price);
+        if (Number.isNaN(parsedSteam) || parsedSteam <= 0) {
+          return res.status(400).json({ error: "Invalid steam price" });
+        }
       }
     }
 
@@ -2639,7 +2921,7 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
     const updatePayload = {
       title: title.trim(),
       description: description ? description.trim() : null,
-      steam_price: isBannerCategory ? null : (steam_price ? parseFloat(steam_price) : null),
+      steam_price: isBannerCategory ? null : (hasSteamPrice ? parseFloat(steam_price) : null),
       price: isBannerCategory ? 0 : parseFloat(price),
       category_id: category_id,
       image_url: image_url ? image_url.trim() : null,
@@ -2708,14 +2990,15 @@ app.put("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
     }
 
     clearCache("games");
+    clearCache(`game:${id}`);
     res.json({
       ...updateRes.data,
-      platform: updateRes.data.platform || validPlatform
+      platform: updateRes.data.platform || selectedPlatformName
     });
 
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
+    console.error("Update game error:", err);
+    res.status(500).json({ error: "Failed to update game" });
   }
 });
 
@@ -2769,11 +3052,61 @@ app.delete("/api/games/:id", verifyUser, verifyAdmin, async (req, res) => {
     }
 
     clearCache("games");
+    clearCache(`game:${req.params.id}`);
     res.json({ success: true });
 
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
+    console.error("Delete game error:", err);
+    res.status(500).json({ error: "Failed to delete game" });
+  }
+});
+
+app.patch("/api/games/:id/flags", verifyUser, verifyAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: "Invalid Game ID" });
+    }
+
+    const { is_new, is_bundle } = req.body;
+    const updates = {};
+    if (typeof is_new === "boolean") updates.is_new = is_new;
+    if (typeof is_bundle === "boolean") updates.is_bundle = is_bundle;
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ error: "No valid flag updates provided" });
+    }
+
+    const { data: updated, error } = await supabase
+      .from("games")
+      .update(updates)
+      .eq("id", id)
+      .select(`*, categories(name), platforms(*)`)
+      .single();
+
+    if (error || !updated) {
+      return res.status(404).json({ error: "Game not found or failed to update" });
+    }
+
+    try {
+      await logAdminAction({
+        adminUserId: req.user.id,
+        action: "GAME_FLAGS_UPDATED",
+        resourceType: "GAMES",
+        resourceId: id,
+        description: `Updated flags for ${updated.title}`,
+        metadata: updates
+      });
+    } catch (logErr) {
+      console.error("Failed to log game flag update:", logErr.message);
+    }
+
+    clearCache("games");
+    clearCache(`game:${id}`);
+    res.status(200).json(updated);
+  } catch (err) {
+    console.error("Update game flags error:", err);
+    res.status(500).json({ error: "Failed to update game flags" });
   }
 });
 
@@ -2850,6 +3183,9 @@ app.get("/api/admin/platforms", verifyUser, verifyAdmin, async (req, res) => {
 app.patch("/api/admin/platforms/:id/lock", verifyUser, verifyAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidUUID(id)) {
+      return res.status(400).json({ error: "Invalid platform ID" });
+    }
     const { is_locked } = req.body;
 
     if (typeof is_locked !== "boolean") {
@@ -2876,8 +3212,7 @@ app.patch("/api/admin/platforms/:id/lock", verifyUser, verifyAdmin, async (req, 
       action: is_locked ? "PLATFORM_LOCKED" : "PLATFORM_UNLOCKED",
       resourceType: "PLATFORMS",
       resourceId: id,
-      description: `Platform ${updated.name} ${is_locked ? "locked from" : "unlocked on"} storefront.`,
-      req
+      description: `Platform ${updated.name} ${is_locked ? "locked from" : "unlocked on"} storefront.`
     });
 
     res.status(200).json({
@@ -2894,11 +3229,15 @@ app.patch("/api/admin/platforms/:id/lock", verifyUser, verifyAdmin, async (req, 
 /* =====================================================
    ================= COUPONS VALIDATION ================
 ===================================================== */
-app.post("/api/coupons/validate", async (req, res) => {
+app.post("/api/coupons/validate", couponLimiter, async (req, res) => {
   try {
     const { code, cart_total } = req.body;
-    if (!code || typeof code !== "string") {
+    if (!code || typeof code !== "string" || code.trim().length > 64) {
       return res.status(400).json({ error: "Coupon code is required" });
+    }
+    const numericCartTotal = Number(cart_total);
+    if (cart_total !== undefined && (!Number.isFinite(numericCartTotal) || numericCartTotal < 0)) {
+      return res.status(400).json({ error: "Invalid cart total" });
     }
 
     const { data: coupon, error } = await supabase
@@ -2921,7 +3260,7 @@ app.post("/api/coupons/validate", async (req, res) => {
     }
 
     const minVal = parseFloat(coupon.minimum_order_value) || 0;
-    if (parseFloat(cart_total) < minVal) {
+    if ((Number.isFinite(numericCartTotal) ? numericCartTotal : 0) < minVal) {
       return res.status(400).json({ error: `Minimum order value to apply this coupon is ₹${minVal}` });
     }
 
@@ -2946,12 +3285,17 @@ app.post("/api/coupons/validate", async (req, res) => {
 app.post("/api/analytics/track", analyticsLimiter, async (req, res) => {
   try {
     const { event_name, metadata } = req.body;
-    if (!event_name) {
-      return res.status(400).json({ error: "Event name is required" });
+    if (!event_name || typeof event_name !== "string" || event_name.trim().length === 0 || event_name.trim().length > 100) {
+      return res.status(400).json({ error: "Valid event name is required" });
+    }
+
+    const cleanMetadata = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
+    if (JSON.stringify(cleanMetadata).length > 8192) {
+      return res.status(400).json({ error: "Metadata payload too large" });
     }
 
     // Security check: Scrub any potential sensitive fields from metadata
-    const scrubbedMetadata = { ...(metadata || {}) };
+    const scrubbedMetadata = { ...cleanMetadata };
     const sensitiveKeys = [
       "password", "confirmPassword", "pass", "pwd", "secret", "token",
       "upi", "phone", "email", "credentials", "notes", "admin_notes", "delivery_details"
@@ -2968,11 +3312,13 @@ app.post("/api/analytics/track", analyticsLimiter, async (req, res) => {
     // Check if user is logged in
     let resolvedUserId = null;
     const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.split(" ")[1];
-      const { data: { user: authUser } } = await supabase.auth.getUser(token);
-      if (authUser) {
-        resolvedUserId = authUser.id;
+    if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        const { data: { user: authUser } } = await supabase.auth.getUser(token);
+        if (authUser) {
+          resolvedUserId = authUser.id;
+        }
       }
     }
 
@@ -2980,7 +3326,7 @@ app.post("/api/analytics/track", analyticsLimiter, async (req, res) => {
       .from("analytics_events")
       .insert([{
         user_id: resolvedUserId,
-        event_name,
+        event_name: event_name.trim(),
         metadata: scrubbedMetadata
       }]);
 
@@ -2998,11 +3344,10 @@ app.post("/api/analytics/track", analyticsLimiter, async (req, res) => {
 });
 
 /* ================= NEWSLETTER & CONTACT ENDPOINTS ================= */
-app.post("/api/newsletter", async (req, res) => {
+app.post("/api/newsletter", newsletterLimiter, async (req, res) => {
   try {
     const { email } = req.body;
-    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email || !EMAIL_REGEX.test(email.trim())) {
+    if (!email || typeof email !== "string" || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
       return res.status(400).json({ error: "Please enter a valid email address." });
     }
 
@@ -3145,16 +3490,17 @@ app.put("/api/admin/settings", verifyUser, verifyAdmin, async (req, res) => {
 app.post("/api/admin/upload", uploadLimiter, verifyUser, verifyAdmin, async (req, res) => {
   try {
     const { base64Data, fileName, folder } = req.body;
-    if (!base64Data || !fileName) {
+    if (!base64Data || typeof base64Data !== "string" || !fileName || typeof fileName !== "string") {
       return res.status(400).json({ error: "Missing base64Data or fileName" });
     }
 
     // Extract base64 content
-    const matches = base64Data.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    const matches = base64Data.match(/^data:([A-Za-z0-9.+\/-]+);base64,(.+)$/);
     if (!matches || matches.length !== 3) {
       return res.status(400).json({ error: "Invalid base64 string format" });
     }
 
+    const declaredMime = matches[1].toLowerCase();
     const dataBuffer = Buffer.from(matches[2], "base64");
     
     // Check size (5MB max)
@@ -3162,14 +3508,16 @@ app.post("/api/admin/upload", uploadLimiter, verifyUser, verifyAdmin, async (req
       return res.status(400).json({ error: "File size exceeds 5MB limit" });
     }
 
-    // Validate mime-type, magic bytes, and decodability
+    // Validate mime-type and magic bytes
     const validation = validateImage(dataBuffer);
     if (!validation.valid) {
       return res.status(400).json({ error: validation.error });
     }
+    if (declaredMime !== validation.mimeType && !(declaredMime === "image/jpg" && validation.mimeType === "image/jpeg")) {
+      return res.status(400).json({ error: "Declared image type does not match file signature" });
+    }
 
     // Generate safe unique filename using UUID
-    const crypto = require("crypto");
     const uniqueFileName = `${crypto.randomUUID()}${validation.ext}`;
 
     // Logical folders grouping
@@ -3210,14 +3558,20 @@ app.post("/api/admin/upload", uploadLimiter, verifyUser, verifyAdmin, async (req
 
 app.get("/api/admin/activity-logs", verifyUser, verifyAdmin, async (req, res) => {
   try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 25;
-    const action = req.query.action;
-    const resourceType = req.query.resource_type;
-    const adminUserId = req.query.admin_user_id;
-    const search = req.query.search;
-    const fromDate = req.query.from;
-    const toDate = req.query.to;
+    const parsedPage = parseInt(req.query.page, 10);
+    const parsedLimit = parseInt(req.query.limit, 10);
+    const page = Number.isFinite(parsedPage) ? Math.max(1, Math.min(10000, parsedPage)) : 1;
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, parsedLimit)) : 25;
+    const action = typeof req.query.action === "string" ? req.query.action.trim() : "";
+    const resourceType = typeof req.query.resource_type === "string" ? req.query.resource_type.trim() : "";
+    const adminUserId = typeof req.query.admin_user_id === "string" ? req.query.admin_user_id.trim() : "";
+    const search = typeof req.query.search === "string" ? req.query.search : "";
+    const fromDate = typeof req.query.from === "string" ? req.query.from.trim() : "";
+    const toDate = typeof req.query.to === "string" ? req.query.to.trim() : "";
+
+    if (adminUserId && !isValidUUID(adminUserId)) {
+      return res.status(400).json({ error: "Invalid admin user ID" });
+    }
 
     const offset = (page - 1) * limit;
 
@@ -3254,8 +3608,9 @@ app.get("/api/admin/activity-logs", verifyUser, verifyAdmin, async (req, res) =>
       query = query.lte("created_at", toDate);
     }
 
-    if (search && search.trim() !== "") {
-      const searchPattern = `%${search.trim()}%`;
+    const cleanSearch = sanitizePostgrestTerm(search, 100);
+    if (cleanSearch.length > 0) {
+      const searchPattern = `%${cleanSearch}%`;
       query = query.or(`action.ilike.${searchPattern},resource_type.ilike.${searchPattern},description.ilike.${searchPattern}`);
     }
 
@@ -3347,8 +3702,30 @@ app.use((req, res) => {
 });
 
 
-app.listen(PORT, async () => {
+const server = app.listen(PORT, async () => {
   console.log(`Server running on port ${PORT}`);
   await initializeStorageBucket();
+  // Pre-warm platforms/categories first, then primary public catalog caches sequentially
+  try {
+    const base = `http://127.0.0.1:${PORT}`;
+    await Promise.allSettled([
+      fetch(`${base}/api/categories`),
+      fetch(`${base}/api/platforms`),
+    ]);
+    await Promise.allSettled([
+      fetch(`${base}/api/games?include_banners=true&fields=summary`),
+      fetch(`${base}/api/games?page=0&limit=12&fields=summary`),
+    ]);
+  } catch (_) {
+    // Non-blocking warm-up
+  }
+});
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already in use. Stop the existing process on port ${PORT} and restart.`);
+    process.exit(1);
+  }
+  console.error("Server error:", err.message);
 });
 

@@ -61,6 +61,12 @@ const webpackConfig = {
         ],
       };
 
+      // Suppress third-party source map warnings (e.g. react-facebook-pixel)
+      webpackConfig.ignoreWarnings = [
+        ...(webpackConfig.ignoreWarnings || []),
+        /Failed to parse source map/,
+      ];
+
       // Add health check plugin to webpack if enabled
       if (config.enableHealthCheck && healthPluginInstance) {
         webpackConfig.plugins.push(healthPluginInstance);
@@ -78,6 +84,22 @@ if (config.enableVisualEdits && babelMetadataPlugin) {
 }
 
 webpackConfig.devServer = (devServerConfig) => {
+  // Migrate legacy CRA5 middleware hooks to setupMiddlewares to prevent deprecation warnings
+  const legacyBefore = devServerConfig.onBeforeSetupMiddleware;
+  const legacyAfter = devServerConfig.onAfterSetupMiddleware;
+  delete devServerConfig.onBeforeSetupMiddleware;
+  delete devServerConfig.onAfterSetupMiddleware;
+
+  if (legacyBefore || legacyAfter) {
+    const prevSetup = devServerConfig.setupMiddlewares;
+    devServerConfig.setupMiddlewares = (middlewares, devServer) => {
+      if (legacyBefore) legacyBefore(devServer);
+      if (prevSetup) middlewares = prevSetup(middlewares, devServer);
+      if (legacyAfter) legacyAfter(devServer);
+      return middlewares;
+    };
+  }
+
   // Apply visual edits dev server setup only if enabled
   if (config.enableVisualEdits && setupDevServer) {
     devServerConfig = setupDevServer(devServerConfig);

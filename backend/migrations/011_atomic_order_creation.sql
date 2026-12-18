@@ -61,7 +61,8 @@ BEGIN
       )
     ) INTO v_result
     FROM orders o
-    WHERE o.idempotency_key = p_idempotency_key;
+    WHERE o.idempotency_key = p_idempotency_key
+      AND o.user_id = p_user_id;
 
     IF v_result IS NOT NULL THEN
       RETURN v_result;

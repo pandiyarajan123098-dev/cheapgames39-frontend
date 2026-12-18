@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../context/AuthContext";
@@ -7,33 +7,22 @@ import { useWishlist } from "../context/WishlistContext";
 import { 
   ShoppingCart, 
   Heart, 
-  ArrowRight, 
   Star, 
-  ShieldCheck, 
-  Lightning as Zap, 
-  ChatCircle as MessageCircle, 
   Info,
   Clock,
-  CaretRight as ChevronRight,
-  Sparkle as Sparkles,
-  GameController as Gamepad2,
-  FileText,
   Check,
-  Eye,
-  EyeSlash as EyeOff,
-  Clock as Clock3,
-  Copy,
-  Play,
   CheckCircle,
   XCircle,
-  Lock
+  Lock,
+  MagnifyingGlass,
+  Package
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { notify } from "../utils/notify";
 import { PlatformBadge, getPlatformAccountType, PlatformIcon } from "../components/PlatformBadge";
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
-import { FaWhatsapp } from "react-icons/fa";
+import { StoreLoader } from "../components/StoreLoader";
+import { cachedGet } from "../utils/apiCache";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -66,6 +55,11 @@ const GameDetails = () => {
   const [error, setError] = useState("");
   const [cartLoading, setCartLoading] = useState(false);
   const [buyNowLoading, setBuyNowLoading] = useState(false);
+  const [includedSearch, setIncludedSearch] = useState("");
+  const [activeIncludedTier, setActiveIncludedTier] = useState("ALL");
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [showDesktopStickyBar, setShowDesktopStickyBar] = useState(false);
+  const purchaseCardRef = useRef(null);
 
   // Recommendations state
   const [recommendedLike, setRecommendedLike] = useState([]);
@@ -84,8 +78,6 @@ const GameDetails = () => {
     alreadyReviewed: false,
     existingReview: null
   });
-
-  const [activeGuarantee, setActiveGuarantee] = useState(null);
 
   const inWishlist = isGameInWishlist(id);
 
@@ -108,11 +100,6 @@ const GameDetails = () => {
     });
 
     return { avg, count, dist };
-  }, [dbReviews]);
-
-  // Count verified ratings
-  const verifiedCount = useMemo(() => {
-    return dbReviews.filter(r => r.is_verified).length;
   }, [dbReviews]);
 
   /* ================= DATA LOADING ================= */
@@ -168,8 +155,8 @@ const GameDetails = () => {
   // Generate deterministic scored recommendations
   const generateRecommendations = useCallback(async (currentGame) => {
     try {
-      const res = await axios.get(`${API}/games`);
-      const allGames = (res.data || []).filter(g => {
+      const gamesPayload = await cachedGet(`${API}/games`);
+      const allGames = (gamesPayload || []).filter(g => {
         const isBanner = g.categories?.name?.toLowerCase() === "banners" || g.categories?.name?.toLowerCase() === "promo banners";
         return g.id !== currentGame.id && g.in_stock !== false && !isBanner;
       });
@@ -282,6 +269,24 @@ const GameDetails = () => {
       checkEligibility();
     }
   }, [user, accessToken, id, checkEligibility]);
+
+  // Show desktop sticky bottom bar when the hero Purchase Card scrolls past the header
+  useEffect(() => {
+    setShowDesktopStickyBar(false);
+    const el = purchaseCardRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const scrolledPast = !entry.isIntersecting && entry.boundingClientRect.top < 120;
+        setShowDesktopStickyBar(scrolledPast);
+      },
+      { rootMargin: "-72px 0px 0px 0px", threshold: 0.1 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [game, id]);
 
   // Page title and meta tags SEO setting
   useEffect(() => {
@@ -478,54 +483,34 @@ const GameDetails = () => {
     return <Breadcrumbs paths={paths} />;
   };
 
-  /* ================= SKELETON SHIMMER LOAD STATE ================= */
+  /* ================= FULL-PAGE LOADING STATE ================= */
   if (loading) {
-    return (
-      <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans select-none">
-        <div className="max-w-6xl mx-auto space-y-12 animate-pulse">
-          {/* Breadcrumbs Shimmer */}
-          <div className="h-4 bg-[#151515] rounded-lg w-1/4"></div>
-
-          {/* Product Hero Shimmer */}
-          <div className="grid md:grid-cols-12 gap-8 lg:gap-12 items-start">
-            <div className="md:col-span-5 aspect-[16/10] bg-[#151515] rounded-2xl"></div>
-            <div className="md:col-span-7 space-y-6">
-              <div className="h-4 bg-[#151515] rounded w-1/6"></div>
-              <div className="h-10 bg-[#151515] rounded w-3/4"></div>
-              <div className="h-5 bg-[#151515] rounded w-1/3"></div>
-              <div className="h-28 bg-[#151515] rounded-2xl w-full"></div>
-              <div className="h-14 bg-[#151515] rounded-xl w-1/2"></div>
-              <div className="h-12 bg-[#151515] rounded-xl w-3/4"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return <StoreLoader label="Loading Game Details" />;
   }
 
   /* ================= LOCKED PLATFORM STATE ================= */
   if (error === "PLATFORM_LOCKED" || (game && game.is_platform_locked)) {
     const platName = game?.locked_platform_name || game?.platforms?.name || game?.platform || "Platform";
     return (
-      <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans flex items-center justify-center">
-        <div className="max-w-md w-full bg-[#111111] border border-white/10 rounded-2xl p-8 sm:p-10 text-center shadow-2xl flex flex-col items-center gap-6 select-none animate-page-section">
-          <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-[#E00000]">
-            <Lock className="w-8 h-8" weight="bold" />
+      <div className="min-h-screen bg-[#F8F8F8] text-[#1A1A1A] pt-8 pb-24 px-4 sm:px-6 font-sans flex items-center justify-center">
+        <div className="max-w-md w-full bg-white border border-[#E5E5E5] rounded-2xl p-8 sm:p-10 text-center shadow-xs flex flex-col items-center gap-5 select-none animate-page-section">
+          <div className="w-14 h-14 rounded-2xl bg-[#F5F5F5] border border-[#E5E5E5] flex items-center justify-center text-[#E00000]">
+            <Lock className="w-7 h-7" weight="bold" />
           </div>
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-[#E00000] text-[10px] font-black uppercase tracking-widest mb-1">
+            <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#F5F5F5] border border-[#E5E5E5] text-[#555555] text-xs font-semibold">
               Platform Unavailable
-            </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight">
+            </span>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#111111] tracking-tight">
               {platName} is currently unavailable
             </h1>
-            <p className="text-xs text-zinc-400 font-medium leading-relaxed">
-              This platform is temporarily unavailable. Please check back later or explore other available games across our active catalog.
+            <p className="text-sm text-[#666666] leading-relaxed">
+              This platform is temporarily unavailable. Please check back later or explore other games in our catalog.
             </p>
           </div>
           <Link
             to="/games"
-            className="w-full flex items-center justify-center gap-2 bg-[#E00000] hover:bg-[#c40000] text-white py-3.5 rounded-xl text-xs font-bold uppercase tracking-wider transition min-h-[44px]"
+            className="w-full flex items-center justify-center bg-[#E00000] hover:bg-[#C80000] text-white py-3 rounded-xl text-sm font-bold transition min-h-[44px]"
           >
             Browse Available Games
           </Link>
@@ -537,25 +522,33 @@ const GameDetails = () => {
   /* ================= ERROR STATE ================= */
   if (error || !game) {
     return (
-      <div className="min-h-screen bg-[#080808] text-white flex flex-col items-center justify-center p-6 font-sans">
-        <div className="text-center max-w-sm space-y-5 select-none">
-          <div className="bg-white/5 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-2 border border-white/8 shadow-xl">
-            <Info className="w-8 h-8 text-[#E00000]" />
+      <div className="min-h-screen bg-[#F8F8F8] text-[#1A1A1A] flex flex-col items-center justify-center px-4 py-16 font-sans">
+        <div className="bg-white border border-[#E5E5E5] rounded-2xl p-8 sm:p-10 text-center max-w-md w-full space-y-4 shadow-xs select-none">
+          <div className="bg-[#F5F5F5] border border-[#E5E5E5] w-14 h-14 rounded-full flex items-center justify-center mx-auto">
+            <Info className="w-7 h-7 text-[#E00000]" />
           </div>
-          <h2 className="text-2xl font-bold uppercase tracking-tight text-white font-sans">GAME NOT FOUND</h2>
-          <p className="text-[#A1A1AA] text-xs uppercase tracking-wider leading-relaxed">
-            The game you are looking for is currently unavailable.
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111111]">
+            Game Not Found
+          </h2>
+          <p className="text-sm text-[#666666] leading-relaxed">
+            The game you are looking for is currently unavailable or has been removed.
           </p>
           <Link
             to="/games"
-            className="inline-block bg-[#E00000] hover:bg-[#F00000] text-white px-6 py-3 rounded-xl font-bold uppercase text-xs tracking-wider transition active:scale-[0.98] min-h-[44px] flex items-center justify-center"
+            className="inline-flex items-center justify-center bg-[#E00000] hover:bg-[#C80000] text-white px-6 py-3 rounded-xl font-bold text-sm transition active:scale-[0.98] min-h-[44px]"
           >
             Browse Games
           </Link>
         </div>
       </div>
     );
-  }  const gameRating = game?.game_rating || game?.rating;
+  }
+
+  const gameRating = game?.game_rating || game?.rating;
+  const platformSource = game.platforms || game.platform;
+  const platformName = game.platforms?.name || game.platform || "Steam";
+  const launcherName = game.platforms?.launcher_name || platformName;
+  const accountTypeLabel = game.platforms?.account_type_label || getPlatformAccountType(platformSource);
 
   const getGameRatingStars = (ratingVal) => {
     const val = parseFloat(ratingVal);
@@ -574,271 +567,307 @@ const GameDetails = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-16 px-4 sm:px-6 font-sans">
+    <div className="min-h-screen bg-[#F8F8F8] text-[#1A1A1A] pt-5 sm:pt-7 pb-40 lg:pb-24 px-4 sm:px-6 font-sans">
       <div className="max-w-[1320px] mx-auto animate-page-section">
         
         {/* BREADCRUMB */}
         {renderBreadcrumbs()}
 
+        <div className="flex flex-col gap-8 sm:gap-10">
+
         {/* TWO-COLUMN PRODUCT HERO */}
-        <section className="grid md:grid-cols-12 gap-8 lg:gap-12 items-start mb-16">
-          {/* Left Column: Image Banner */}
-          <div className="md:col-span-5 space-y-4">
-            <div className="relative aspect-[16/10] bg-[#111111] border border-white/8 rounded-2xl overflow-hidden group shadow-2xl">
-              <img 
-                src={game.image_url || "/placeholder.jpg"} 
-                alt={game.title}
-                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-              />
+        <section className="grid md:grid-cols-12 gap-6 lg:gap-10 items-start">
+          {/* Left Column: Cover Image + Quick Specs */}
+          <div className="md:col-span-5 flex flex-col gap-4">
+            <div className="relative aspect-[16/10] bg-white border border-[#E5E5E5] rounded-2xl overflow-hidden group shadow-xs">
+              {game.image_url && !heroImgFailed ? (
+                <img 
+                  src={game.image_url} 
+                  alt={game.title}
+                  decoding="async"
+                  onError={() => setHeroImgFailed(true)}
+                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                />
+              ) : (
+                <div className="w-full h-full bg-[#F3F3F3] flex items-center justify-center px-6 text-center">
+                  <span className="text-sm font-bold text-[#666666]">
+                    {game.title}
+                  </span>
+                </div>
+              )}
               {hasDiscount && (
-                <span className="absolute top-4 left-4 bg-[#E00000] text-white text-[10px] font-black px-2.5 py-1.5 rounded-lg uppercase tracking-wider">
-                  SAVE {discountPercentage}%
+                <span className="absolute top-3.5 left-3.5 bg-[#E00000] text-white text-xs font-bold px-2.5 py-1 rounded-lg shadow-xs">
+                  Save {discountPercentage}%
+                </span>
+              )}
+              {!hasDiscount && game.is_bundle && (
+                <span className="absolute top-3.5 left-3.5 bg-[#E00000] text-white text-xs font-bold px-2.5 py-1 rounded-lg shadow-xs">
+                  Bundle Pack · All-in-1 Account
                 </span>
               )}
             </div>
             
-            {/* Delivery / Format label */}
-            <div className="bg-[#111111] border border-white/8 rounded-xl p-4 flex items-center justify-between select-none">
-              <div className="flex flex-col">
-                <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider">Platform format</span>
-                <span className="text-xs font-bold text-white mt-0.5">{game.platforms?.name || game.platform || "Steam"} Digital Coordinates</span>
+            {/* Delivery & Format Summary Card */}
+            <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col gap-3.5 select-none">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#F5F5F5] border border-[#E5E5E5] flex items-center justify-center shrink-0">
+                    <PlatformIcon platform={platformSource} size={18} className="text-[#1A1A1A]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-[#777777]">Platform &amp; Access</p>
+                    <p className="text-sm font-bold text-[#111111] truncate">
+                      {platformName} · {accountTypeLabel}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  In Stock
+                </span>
               </div>
-              <PlatformIcon platform={game.platforms?.name || game.platform} size={20} className="text-zinc-400" />
+
+              <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-[#F0F0F0] text-xs">
+                <div className="bg-[#F8F8F8] border border-[#EEEEEE] rounded-xl px-3 py-2.5">
+                  <span className="text-[11px] text-[#777777] block">Delivery Time</span>
+                  <span className="font-semibold text-[#111111]">5–30 mins digital</span>
+                </div>
+                <div className="bg-[#F8F8F8] border border-[#EEEEEE] rounded-xl px-3 py-2.5">
+                  <span className="text-[11px] text-[#777777] block">Play Mode</span>
+                  <span className="font-semibold text-[#111111]">Offline supported</span>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Right Column: Meta details & actions */}
-          <div className="md:col-span-7 space-y-6">
-            <div className="border-b border-white/8 pb-6 space-y-3">
-              <span className="text-[10px] text-[#E00000] font-black uppercase tracking-widest block">
-                {game.categories?.name || "PC Game"}
-              </span>
-              <h1 className="text-3xl sm:text-[44px] font-extrabold uppercase tracking-tight leading-none text-white">
+          {/* Right Column: Title, Pricing, Actions & Guarantees */}
+          <div className="md:col-span-7 flex flex-col gap-5">
+            <div className="border-b border-[#E5E5E5] pb-4 flex flex-col gap-2.5">
+              <div className="flex items-center flex-wrap gap-2">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#F5F5F5] border border-[#E5E5E5] text-[#111111] text-xs font-semibold">
+                  {game.categories?.name || "PC Game"}
+                </span>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-white border border-[#E5E5E5] text-[#555555] text-xs font-medium">
+                  PC / {accountTypeLabel}
+                </span>
+              </div>
+
+              <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-extrabold tracking-tight leading-[1.15] text-[#111111]">
                 {game.title}
               </h1>
 
-              {/* Game Rating (Official Rating - if exists in database) */}
-              {gameRating && (
-                <div className="flex items-center gap-2 mt-1 select-none">
-                  <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider">Game Rating:</span>
-                  <div className="flex text-yellow-500 gap-0.5">
-                    {[...Array(5)].map((_, i) => (
-                      <Star key={i} className={`w-3 h-3 ${i < getGameRatingStars(gameRating) ? "fill-yellow-500 text-yellow-500" : "text-zinc-700"}`} />
-                    ))}
+              {/* Ratings Row */}
+              <div className="flex items-center flex-wrap gap-x-5 gap-y-2 pt-0.5 select-none">
+                {gameRating && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-[#777777] font-medium">Game Rating:</span>
+                    <div className="flex text-amber-500 gap-0.5">
+                      {[...Array(5)].map((_, i) => (
+                        <Star
+                          key={i}
+                          weight={i < getGameRatingStars(gameRating) ? "fill" : "regular"}
+                          className={`w-3.5 h-3.5 ${i < getGameRatingStars(gameRating) ? "text-amber-500" : "text-[#D4D4D8]"}`}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-xs font-bold text-[#111111]">
+                      {gameRating}{String(gameRating).includes("/10") ? "" : "/10"}
+                    </span>
                   </div>
-                  <span className="text-xs text-zinc-300 font-bold">
-                    {gameRating}{String(gameRating).includes("/10") ? "" : "/10"}
-                  </span>
-                </div>
-              )}
+                )}
 
-              {/* Review metrics rating (CG39 Customer Rating) */}
-              {reviewsStats.count > 0 ? (
-                <div className="flex items-center flex-wrap gap-2.5 mt-2 select-none">
-                  <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider">Customer Rating:</span>
-                  <div className="flex text-yellow-500 gap-0.5">
-                    {[...Array(5)].map((_, i) => (
-                      <Star key={i} className={`w-3.5 h-3.5 ${i < Math.round(reviewsStats.avg) ? "fill-yellow-500 text-yellow-500" : "text-zinc-700"}`} />
-                    ))}
+                {reviewsStats.count > 0 ? (
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex text-amber-500 gap-0.5">
+                      {[...Array(5)].map((_, i) => (
+                        <Star
+                          key={i}
+                          weight={i < Math.round(reviewsStats.avg) ? "fill" : "regular"}
+                          className={`w-3.5 h-3.5 ${i < Math.round(reviewsStats.avg) ? "text-amber-500" : "text-[#D4D4D8]"}`}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-xs font-bold text-[#111111]">{reviewsStats.avg}</span>
+                    <span className="text-xs text-[#666666]">
+                      ({reviewsStats.count} verified {reviewsStats.count === 1 ? "review" : "reviews"})
+                    </span>
                   </div>
-                  <span className="text-xs text-zinc-300 font-bold">
-                    {reviewsStats.avg}
+                ) : (
+                  <span className="text-xs text-[#777777] font-medium">
+                    No customer reviews yet
                   </span>
-                  <span className="text-xs text-zinc-500 font-semibold tracking-wider">
-                    · Based on {reviewsStats.count} verified {reviewsStats.count === 1 ? "purchase" : "purchases"}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1 mt-2 text-zinc-500 text-xs font-bold uppercase tracking-wider select-none">
-                  <span>No customer reviews yet</span>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {/* Description intro */}
-            <p className="text-zinc-300 text-sm leading-relaxed max-w-2xl font-medium">
+            <p className="text-[#4B5563] text-sm sm:text-[15px] leading-relaxed max-w-2xl">
               {aboutData ? aboutData.overview : game.description}
             </p>
 
-            {/* Platform characteristics indicators */}
-            <div className="grid grid-cols-2 gap-3 max-w-md select-none">
-              <div className="flex items-center gap-2 bg-[#111111] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
-                <Gamepad2 className="w-4 h-4 text-[#E00000] shrink-0" />
-                <span className="font-bold">PC / {getPlatformAccountType(game.platforms?.name || game.platform)}</span>
-              </div>
-              <div className="flex items-center gap-2 bg-[#111111] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
-                <Zap className="w-4 h-4 text-[#E00000] shrink-0" />
-                <span className="font-bold">Digital delivery format</span>
-              </div>
-            </div>
-
-            {/* UNIFIED PURCHASE CARD */}
-            <div className="bg-white border border-zinc-200 rounded-2xl p-5 max-w-md select-none space-y-4 shadow-xl">
-              <div className="flex items-baseline justify-between border-b border-zinc-200 pb-3.5">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-extrabold text-zinc-900">₹{salePrice.toLocaleString()}</span>
+            {/* UNIFIED PURCHASE CARD (Desktop inline; mobile uses fixed bottom quick purchase bar) */}
+            <div ref={purchaseCardRef} className="hidden lg:flex flex-col gap-4 bg-white border border-[#E5E5E5] rounded-2xl p-6 select-none shadow-xs">
+              <div className="flex items-center justify-between flex-wrap gap-3 border-b border-[#F0F0F0] pb-4">
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-3xl font-extrabold text-[#111111] tracking-tight">
+                    ₹{salePrice.toLocaleString()}
+                  </span>
                   {hasDiscount && (
-                    <span className="text-zinc-400 line-through text-sm">₹{steamPrice.toLocaleString()}</span>
+                    <span className="text-[#888888] line-through text-sm font-medium">
+                      ₹{steamPrice.toLocaleString()}
+                    </span>
                   )}
                 </div>
                 {hasDiscount && (
-                  <span className="bg-[#E00000] text-white text-[9px] font-black px-2 py-0.5 rounded">
+                  <span className="bg-[#E00000] text-white text-xs font-bold px-2.5 py-1 rounded-lg">
                     -{discountPercentage}% OFF
                   </span>
                 )}
               </div>
 
               {hasDiscount && (
-                <div className="flex items-center gap-1.5 text-[10px] text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg w-fit mt-2.5">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                <div className="inline-flex items-center w-fit text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
                   <span>Save ₹{savings.toLocaleString()} compared to Steam</span>
                 </div>
               )}
 
               {/* ACTION BUTTONS ROW */}
               <div className="flex items-center gap-2.5 pt-1">
-                {/* Buy Now (Dominant) */}
                 <button
                   onClick={handleBuyNow}
                   disabled={buyNowLoading}
-                  className="flex-1 bg-[#E00000] hover:bg-[#F00000] text-white rounded-xl h-11 font-extrabold uppercase text-xs tracking-wider transition flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="flex-1 bg-[#E00000] hover:bg-[#C80000] text-white rounded-xl h-12 font-bold text-sm transition flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                   aria-label={`Buy ${game.title} now`}
                 >
-                  <Zap className="w-4 h-4 fill-white" />
-                  <span>{buyNowLoading ? "..." : "Buy Now"}</span>
+                  <span>{buyNowLoading ? "Processing..." : "Buy Now"}</span>
                 </button>
 
-                {/* Add to Cart (Icon only) */}
                 <button
                   onClick={handleAddToCart}
                   disabled={cartLoading}
-                  className="w-11 h-11 rounded-xl flex items-center justify-center transition active:scale-[0.98] disabled:opacity-50 shrink-0 bg-white border border-zinc-200 hover:border-zinc-300 text-zinc-800"
+                  className="h-12 px-5 rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] disabled:opacity-50 shrink-0 bg-white border border-[#E5E5E5] hover:border-[#D4D4D4] hover:bg-[#FAFAFA] text-[#1A1A1A] text-sm font-semibold"
                   aria-label={isInCart ? "Added to Cart" : "Add to Cart"}
                   title={isInCart ? "Added to Cart" : "Add to Cart"}
                 >
-                  {isInCart
-                    ? <Check className="w-4.5 h-4.5 text-emerald-500" weight="bold" />
-                    : <ShoppingCart className="w-4.5 h-4.5 text-zinc-700" />
-                  }
+                  {isInCart ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-600" weight="bold" />
+                      <span className="text-emerald-700">In Cart</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShoppingCart className="w-4 h-4 text-[#333333]" />
+                      <span>Add to Cart</span>
+                    </>
+                  )}
                 </button>
 
-                {/* Wishlist (Icon only) */}
                 <button
                   onClick={handleToggleWishlist}
                   disabled={wishlistLoading}
-                  className="w-11 h-11 rounded-xl flex items-center justify-center transition active:scale-[0.98] shrink-0 bg-white border border-zinc-200 hover:border-zinc-300 text-zinc-800"
+                  className="w-12 h-12 rounded-xl flex items-center justify-center transition active:scale-[0.98] shrink-0 bg-white border border-[#E5E5E5] hover:border-[#D4D4D4] hover:bg-[#FAFAFA] text-[#1A1A1A]"
                   aria-label={inWishlist ? "Remove from wishlist" : "Add to wishlist"}
-                  title={inWishlist ? "Saved" : "Add to Wishlist"}
+                  title={inWishlist ? "Saved to Wishlist" : "Save to Wishlist"}
                 >
                   <Heart
                     weight={inWishlist ? "fill" : "regular"}
-                    className={`w-4.5 h-4.5 ${inWishlist ? "text-[#E00000]" : "text-zinc-700"}`}
+                    className={`w-5 h-5 ${inWishlist ? "text-[#E00000]" : "text-[#555555]"}`}
                   />
                 </button>
               </div>
             </div>
 
-            {/* Purchase Guarantees Card - About-style layout */}
-            <div className="mt-6 text-left space-y-5 border-t border-zinc-200 pt-5">
-              <h3 className="text-xl font-black uppercase tracking-wide text-zinc-900 flex items-center gap-2.5 select-none">
-                <Lock className="w-5 h-5 text-[#E00000]" /> Store Guarantees
-              </h3>
+            {/* Store Guarantees — Clean normal card without decorative icons */}
+            <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col gap-4 select-none">
+              <h2 className="text-sm font-bold text-[#111111] pb-3 border-b border-[#F0F0F0]">
+                Store Guarantees
+              </h2>
+              <div className="grid sm:grid-cols-2 gap-x-6 gap-y-4">
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-xs font-bold text-[#111111]">Secure UPI Payment</h3>
+                  <p className="text-xs text-[#666666] leading-relaxed">
+                    Pay via Google Pay, PhonePe, Paytm, or any UPI app with zero hidden fees.
+                  </p>
+                </div>
 
-              {/* 100% Secure Checkout */}
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Secure Payment</h4>
-                <p className="text-sm text-zinc-700 leading-relaxed">Pay easily using your preferred UPI app. Payments are processed securely and verified before your order is confirmed.</p>
-                <ul className="space-y-1.5 mt-2">
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Google Pay, PhonePe, Paytm &amp; other UPI apps supported</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Secure payment verification</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Payment confirmed before access is delivered</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>No hidden charges</span></li>
-                </ul>
-              </div>
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-xs font-bold text-[#111111]">Fast Digital Delivery</h3>
+                  <p className="text-xs text-[#666666] leading-relaxed">
+                    Delivered digitally within 5–30 minutes via WhatsApp and email.
+                  </p>
+                </div>
 
-              {/* Fast Gaming Access */}
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Fast Digital Access</h4>
-                <p className="text-sm text-zinc-700 leading-relaxed">Get your purchased {game.platforms?.name || game.platform || "gaming"} access quickly after payment confirmation. No physical delivery — everything is delivered digitally.</p>
-                <ul className="space-y-1.5 mt-2">
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Typical delivery within 5–30 minutes</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>{game.platforms?.account_type_label || getPlatformAccountType(game.platforms?.name || game.platform)} access delivered digitally</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Delivery through WhatsApp / email</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>24/7 order processing</span></li>
-                </ul>
-              </div>
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-xs font-bold text-[#111111]">{platformName} Access</h3>
+                  <p className="text-xs text-[#666666] leading-relaxed">
+                    Verified {accountTypeLabel} credentials with a clear setup guide.
+                  </p>
+                </div>
 
-              {/* Platform Gaming Access */}
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">{game.platforms?.name || game.platform || "Platform"} Gaming Access</h4>
-                <p className="text-sm text-zinc-700 leading-relaxed">Get access to {game.title} on {game.platforms?.name || game.platform || "your platform"} at affordable pricing. Each product clearly specifies the type of access provided.</p>
-                <ul className="space-y-1.5 mt-2">
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>{game.platforms?.account_type_label || getPlatformAccountType(game.platforms?.name || game.platform)} access</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Game-specific access as mentioned in the product</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Login credentials provided after payment verification</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Platform setup instructions included</span></li>
-                </ul>
-              </div>
-
-              {/* Customer Support */}
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">Customer Support</h4>
-                <p className="text-sm text-zinc-700 leading-relaxed">Having trouble accessing your purchased game? Our support team is available to help with eligible account or setup issues.</p>
-                <ul className="space-y-1.5 mt-2">
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Support for login and setup issues</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Assistance through WhatsApp</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Replacement support for eligible issues</span></li>
-                  <li className="flex items-start gap-2 text-sm text-zinc-700"><span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span><span>Support according to our store policy</span></li>
-                </ul>
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-xs font-bold text-[#111111]">WhatsApp Support</h3>
+                  <p className="text-xs text-[#666666] leading-relaxed">
+                    Quick assistance for login, offline setup, and eligible replacements.
+                  </p>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
         {/* SPECS AND ABOUT THE GAME */}
-        <section className="flex flex-col md:grid md:grid-cols-12 gap-8 items-start mb-16 border-t border-zinc-200 pt-12">
+        <section className="flex flex-col md:grid md:grid-cols-12 gap-6 lg:gap-8 items-start border-t border-[#E5E5E5] pt-8 sm:pt-10">
           {/* About section */}
-          <div className="order-2 md:order-1 md:col-span-8 space-y-4">
-            <h3 className="text-xl font-black uppercase tracking-wide text-zinc-900 flex items-center gap-2.5 select-none">
-              <FileText className="w-5 h-5 text-[#E00000]" /> About This Game
-            </h3>
+          <div className="order-2 md:order-1 md:col-span-8 w-full bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-7 shadow-xs flex flex-col gap-5">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111] pb-4 border-b border-[#F0F0F0] select-none">
+              About This Game
+            </h2>
             {aboutData ? (
-              <div className="space-y-5 text-zinc-700 text-sm leading-relaxed pr-4">
-                <p className="text-zinc-800">
-                  {aboutData.overview}
-                </p>
+              <div className="flex flex-col gap-5 text-[#4B5563] text-sm leading-[1.7]">
+                {aboutData.overview && (
+                  <p className="text-[#222222]">
+                    {aboutData.overview}
+                  </p>
+                )}
                 
                 {aboutData.story && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">
+                  <div className="border-t border-[#F3F4F6] pt-5 flex flex-col gap-2">
+                    <h3 className="text-[15px] font-bold text-[#111111]">
                       Story &amp; Setting
-                    </h4>
-                    <p className="text-zinc-700">
-                      {aboutData.story}
-                    </p>
+                    </h3>
+                    <p>{aboutData.story}</p>
                   </div>
                 )}
 
                 {aboutData.gameplay && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">
+                  <div className="border-t border-[#F3F4F6] pt-5 flex flex-col gap-2">
+                    <h3 className="text-[15px] font-bold text-[#111111]">
                       Gameplay Experience
-                    </h4>
-                    <p className="text-zinc-700">
-                      {aboutData.gameplay}
+                    </h3>
+                    <p>{aboutData.gameplay}</p>
+                  </div>
+                )}
+
+                {aboutData.account_note && (
+                  <div className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-xl p-4 flex flex-col gap-1">
+                    <p className="text-xs font-bold text-[#111111]">
+                      One Single Steam Account Delivery
+                    </p>
+                    <p className="text-xs sm:text-[13px] font-medium text-[#4B5563] leading-relaxed">
+                      {aboutData.account_note}
                     </p>
                   </div>
                 )}
 
                 {aboutData.features && aboutData.features.length > 0 && (
-                  <div className="space-y-3">
-                    <h4 className="text-xs font-black uppercase tracking-wider text-[#E00000]">
+                  <div className="border-t border-[#F3F4F6] pt-5 flex flex-col gap-3">
+                    <h3 className="text-[15px] font-bold text-[#111111]">
                       Key Features
-                    </h4>
-                    <ul className="space-y-2.5">
+                    </h3>
+                    <ul className="flex flex-col gap-2.5">
                       {aboutData.features.map((feature, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-zinc-700">
-                          <span className="text-[#E00000] font-black mt-0.5 text-base leading-none">•</span>
+                        <li key={idx} className="flex items-start gap-2.5 text-[#4B5563]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#9CA3AF] shrink-0 mt-2.5" />
                           <span>{feature}</span>
                         </li>
                       ))}
@@ -847,204 +876,394 @@ const GameDetails = () => {
                 )}
               </div>
             ) : (
-              <p className="text-zinc-700 text-sm leading-relaxed whitespace-pre-line pr-4">
+              <p className="text-[#4B5563] text-sm leading-[1.7] whitespace-pre-line">
                 {game.description}
               </p>
             )}
           </div>
 
           {/* Specs panel */}
-          <div className="order-1 md:order-2 md:col-span-4 w-full bg-zinc-50 border border-zinc-200 rounded-2xl p-6 select-none">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-zinc-900 border-b border-zinc-200 pb-3 mb-4">
+          <div className="order-1 md:order-2 md:col-span-4 w-full bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col gap-3 select-none">
+            <h2 className="text-base font-bold tracking-tight text-[#111111] border-b border-[#F0F0F0] pb-3.5">
               Game Information
-            </h3>
+            </h2>
             
-            <div className="space-y-4 text-xs">
-              <div className="flex justify-between items-center py-0.5">
-                <span className="text-zinc-500 uppercase font-bold">Platform</span>
-                <PlatformBadge platform={game.platforms?.name || game.platform} showName={true} className="text-zinc-900 font-medium" />
+            <div className="divide-y divide-[#F5F5F5] text-xs">
+              <div className="flex justify-between items-center py-3 first:pt-1 gap-3">
+                <span className="text-[#777777] font-medium">Platform</span>
+                <PlatformBadge platform={platformSource} showName={true} className="text-[#111111] font-semibold" />
               </div>
-              <div className="flex justify-between items-center py-0.5">
-                <span className="text-zinc-500 uppercase font-bold">Product Type</span>
-                <span className="text-zinc-900 font-bold uppercase tracking-wider text-[11px] text-[#E00000]">{game.platforms?.account_type_label || getPlatformAccountType(game.platforms?.name || game.platform)}</span>
+              <div className="flex justify-between items-center py-3 gap-3">
+                <span className="text-[#777777] font-medium">Access Type</span>
+                <span className="font-semibold text-[#C80500] text-right">{accountTypeLabel}</span>
               </div>
               {game.categories?.name && (
-                <div className="flex justify-between items-center py-0.5">
-                  <span className="text-zinc-500 uppercase font-bold">Genre</span>
-                  <span className="text-zinc-900 font-medium">{game.categories.name}</span>
+                <div className="flex justify-between items-center py-3 gap-3">
+                  <span className="text-[#777777] font-medium">Genre</span>
+                  <span className="text-[#111111] font-semibold text-right">{game.categories.name}</span>
                 </div>
               )}
-              <div className="flex justify-between items-center py-0.5">
-                <span className="text-zinc-500 uppercase font-bold">Delivery format</span>
-                <span className="text-zinc-900 font-medium">Digital Account Credentials</span>
+              <div className="flex justify-between items-center py-3 gap-3">
+                <span className="text-[#777777] font-medium">Delivery Format</span>
+                <span className="text-[#111111] font-semibold text-right">Digital Account Credentials</span>
               </div>
-              <div className="flex justify-between items-center py-0.5">
-                <span className="text-zinc-500 uppercase font-bold">Availability</span>
-                <span className="text-emerald-600 font-bold uppercase">In Stock</span>
+              <div className="flex justify-between items-center pt-3 gap-3">
+                <span className="text-[#777777] font-medium">Availability</span>
+                <span className="text-emerald-700 font-semibold">In Stock</span>
               </div>
             </div>
           </div>
         </section>
 
+        {/* INCLUDED GAMES IN COMBO PACK */}
+        {(() => {
+          const rawGroups = Array.isArray(aboutData?.included_games) ? aboutData.included_games : [];
+          if (rawGroups.length === 0) return null;
+
+          // Normalize either [{ tier, games: [] }] or flat ["Game 1", ...]
+          const normalizedGroups = typeof rawGroups[0] === "string"
+            ? [{ tier: "Included Titles", games: rawGroups }]
+            : rawGroups.filter(g => g && Array.isArray(g.games) && g.games.length > 0);
+
+          if (normalizedGroups.length === 0) return null;
+
+          const totalIncludedCount = normalizedGroups.reduce((acc, g) => acc + g.games.length, 0);
+          const needle = includedSearch.trim().toLowerCase();
+
+          const filteredGroups = normalizedGroups
+            .filter(g => activeIncludedTier === "ALL" || g.tier === activeIncludedTier)
+            .map(g => ({
+              tier: g.tier,
+              games: needle
+                ? g.games.filter(title => String(title).toLowerCase().includes(needle))
+                : g.games
+            }))
+            .filter(g => g.games.length > 0);
+
+          const matchedCount = filteredGroups.reduce((acc, g) => acc + g.games.length, 0);
+
+          return (
+            <section className="border-t border-[#E5E5E5] pt-8 sm:pt-10">
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl sm:rounded-3xl p-5 sm:p-7 shadow-xs flex flex-col gap-6">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-5 border-b border-[#E5E5E5]">
+                <div className="flex flex-col gap-2">
+                  <div className="inline-flex items-center gap-2 w-fit bg-[#F5F5F5] border border-[#E5E5E5] text-[#111111] text-xs font-semibold px-3 py-1 rounded-full">
+                    <Package className="w-3.5 h-3.5 text-[#555555]" weight="bold" />
+                    <span>All {totalIncludedCount} Games in 1 Steam Account</span>
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111111]">
+                    Included Games <span className="text-[#E00000]">Library</span>
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#555555] max-w-2xl leading-relaxed">
+                    All titles listed below are bundled inside <span className="text-[#111111] font-semibold">one single Steam account</span> for ₹{Number(game.price || 499)}. Use the search bar or tier tabs to browse every included game.
+                  </p>
+                </div>
+
+                {/* Live Search */}
+                <div className="relative w-full lg:w-80 shrink-0">
+                  <MagnifyingGlass className="w-4 h-4 text-[#777777] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={includedSearch}
+                    onChange={(e) => setIncludedSearch(e.target.value)}
+                    placeholder={`Search ${totalIncludedCount} included games...`}
+                    className="w-full h-11 bg-[#F8F8F8] focus:bg-white border border-[#E5E5E5] focus:border-[#E00000] rounded-xl pl-10 pr-4 text-xs font-medium text-[#111111] placeholder-[#777777] outline-none transition"
+                  />
+                </div>
+              </div>
+
+              {/* Tier Tabs */}
+              {normalizedGroups.length > 1 && (
+                <div className="flex flex-wrap gap-2 select-none">
+                  <button
+                    type="button"
+                    onClick={() => setActiveIncludedTier("ALL")}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      activeIncludedTier === "ALL"
+                        ? "bg-[#E00000] border-[#E00000] text-white shadow-xs"
+                        : "bg-[#F5F5F5] border-[#E5E5E5] text-[#444444] hover:bg-[#ECECEC] hover:text-[#111111]"
+                    }`}
+                  >
+                    All ({totalIncludedCount})
+                  </button>
+                  {normalizedGroups.map((group) => (
+                    <button
+                      type="button"
+                      key={group.tier}
+                      onClick={() => setActiveIncludedTier(group.tier)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                        activeIncludedTier === group.tier
+                          ? "bg-[#E00000] border-[#E00000] text-white shadow-xs"
+                          : "bg-[#F5F5F5] border-[#E5E5E5] text-[#444444] hover:bg-[#ECECEC] hover:text-[#111111]"
+                      }`}
+                    >
+                      {group.tier.split("–")[0].trim()} ({group.games.length})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Games List by Tier */}
+              {filteredGroups.length === 0 ? (
+                <div className="text-center py-12 bg-[#F8F8F8] border border-[#E5E5E5] rounded-2xl">
+                  <p className="text-sm font-semibold text-[#555555]">
+                    No included games match &ldquo;{includedSearch}&rdquo;
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncludedSearch("");
+                      setActiveIncludedTier("ALL");
+                    }}
+                    className="mt-2.5 text-xs font-bold text-[#E00000] hover:underline"
+                  >
+                    Reset filter
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-5 max-h-[540px] overflow-y-auto pr-1 sm:pr-2 pb-1">
+                  {filteredGroups.map((group) => (
+                    <div key={group.tier} className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E5E5E5]">
+                        <h3 className="text-sm font-bold text-[#111111]">
+                          {group.tier}
+                        </h3>
+                        <span className="text-xs font-semibold text-[#555555] bg-white border border-[#E5E5E5] px-3 py-1 rounded-full">
+                          {group.games.length} Games
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+                        {group.games.map((title, idx) => (
+                          <div
+                            key={`${group.tier}-${idx}`}
+                            className="flex items-center gap-2.5 bg-white border border-[#E5E5E5] hover:border-[#D5D5D5] rounded-xl px-3.5 py-2.5 text-xs text-[#222222] transition"
+                          >
+                            <CheckCircle className="w-4 h-4 text-[#E00000] shrink-0" weight="fill" />
+                            <span className="truncate font-semibold" title={title}>{title}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {needle && matchedCount > 0 && (
+                <p className="text-xs text-[#555555] font-medium">
+                  Showing {matchedCount} matching {matchedCount === 1 ? "title" : "titles"} out of {totalIncludedCount}.
+                </p>
+              )}
+              </div>
+            </section>
+          );
+        })()}
+
         {/* TIMELINE SETUP & INSTRUCTIONS */}
-        <section className="grid md:grid-cols-12 gap-8 items-start mb-16 border-t border-white/8 pt-12">
+        <section className="grid md:grid-cols-12 gap-6 lg:gap-8 items-start border-t border-[#E5E5E5] pt-8 sm:pt-10">
           {/* How it Works Activation Timeline */}
-          <div className="md:col-span-7 bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-8">
-            <h3 className="text-lg font-bold uppercase tracking-wide mb-6 flex items-center gap-2 select-none">
-              <Gamepad2 className="w-5 h-5 text-[#E00000]" /> {game.platforms?.name || game.platform || "Platform"} Setup & Activation
-            </h3>
-            <div className="relative pl-6 border-l border-white/5 space-y-6 text-xs text-zinc-300">
-              <div className="relative flex flex-col gap-0.5">
-                <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">1</span>
-                <span className="font-bold text-white uppercase">Download {game.platforms?.launcher_name || game.platforms?.name || game.platform || "Platform"} App</span>
-                <span className="text-zinc-400">Install the official {game.platforms?.launcher_name || game.platforms?.name || game.platform || "Platform"} app / desktop client.</span>
-              </div>
-              <div className="relative flex flex-col gap-0.5">
-                <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">2</span>
-                <span className="font-bold text-white uppercase">Log in using credentials</span>
-                <span className="text-zinc-400">Enter the {game.platforms?.name || game.platform} account credentials shared in your order delivery details.</span>
-              </div>
-              <div className="relative flex flex-col gap-0.5">
-                <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">3</span>
-                <span className="font-bold text-white uppercase">Install your game</span>
-                <span className="text-zinc-400">Locate {game.title} inside your {game.platforms?.launcher_name || game.platforms?.name || game.platform} library and download all files.</span>
-              </div>
-              <div className="relative flex flex-col gap-0.5">
-                <span className="absolute -left-[35px] w-5 h-5 rounded-full bg-[#080808] border border-[#E00000] text-white flex items-center justify-center text-[10px] font-black">4</span>
-                <span className="font-bold text-white uppercase">Switch client to Offline</span>
-                <span className="text-zinc-400">Enter Offline Mode on {game.platforms?.launcher_name || game.platforms?.name || game.platform} client to enjoy uninterrupted offline gameplay.</span>
-              </div>
-            </div>
+          <div className="md:col-span-7 bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-7 shadow-xs flex flex-col gap-5">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111] pb-4 border-b border-[#F0F0F0] select-none">
+              {platformName} Setup &amp; Activation
+            </h2>
+            {(() => {
+              const setupSteps = [
+                {
+                  num: 1,
+                  title: `Download the ${launcherName} client`,
+                  desc: `Install the official ${launcherName} desktop application on your PC.`
+                },
+                {
+                  num: 2,
+                  title: "Log in using provided credentials",
+                  desc: `Enter the ${platformName} login credentials shared in your order delivery details.`
+                },
+                {
+                  num: 3,
+                  title: "Download and install your game",
+                  desc: `Locate ${game.title} in your ${launcherName} library and download all game files.`
+                },
+                {
+                  num: 4,
+                  title: "Switch client to Offline Mode",
+                  desc: `Enable Offline Mode in ${launcherName} to enjoy uninterrupted offline gameplay.`
+                }
+              ];
+
+              return (
+                <div className="flex flex-col">
+                  {setupSteps.map((step, idx) => (
+                    <div key={step.num} className="flex items-stretch gap-3.5">
+                      <div className="flex flex-col items-center shrink-0">
+                        <span className="w-6 h-6 rounded-full bg-[#F5F5F5] border border-[#D4D4D8] text-[#111111] flex items-center justify-center text-xs font-bold shrink-0">
+                          {step.num}
+                        </span>
+                        {idx < setupSteps.length - 1 && (
+                          <span className="w-px flex-1 bg-[#E5E5E5] my-1.5" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className={`flex flex-col gap-1 min-w-0 ${idx < setupSteps.length - 1 ? "pb-5" : ""}`}>
+                        <span className="text-sm font-bold text-[#111111] leading-6">
+                          {step.title}
+                        </span>
+                        <span className="text-xs text-[#666666] leading-relaxed">
+                          {step.desc}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
- 
+
           {/* Product Disclaimers */}
-          <div className="md:col-span-5 bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-8 flex flex-col justify-between h-full min-h-[300px]">
-            <div className="space-y-4">
-              <h3 className="text-lg font-bold uppercase tracking-wide text-white flex items-center gap-2 select-none">
-                <FileText className="w-5 h-5 text-[#E00000]" /> Product Disclaimers
-              </h3>
-              <ul className="space-y-4 text-xs text-zinc-400">
-                <li className="flex gap-2">
-                  <ChevronRight className="w-3.5 h-3.5 text-[#E00000] shrink-0 mt-0.5 animate-pulse" />
-                  <span>Account coordinates are delivered after manual payment validation check.</span>
-                </li>
-                <li className="flex gap-2">
-                  <ChevronRight className="w-3.5 h-3.5 text-[#E00000] shrink-0 mt-0.5 animate-pulse" />
-                  <span>This is a digital coordinates delivery. No physical boxes or CD media are sent.</span>
-                </li>
-                <li className="flex gap-2">
-                  <ChevronRight className="w-3.5 h-3.5 text-[#E00000] shrink-0 mt-0.5 animate-pulse" />
-                  <span>Unrestricted offline play access is supported permanently. Online modes are locked.</span>
-                </li>
-              </ul>
-            </div>
+          <div className="md:col-span-5 bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-7 shadow-xs flex flex-col gap-5">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111] pb-4 border-b border-[#F0F0F0] select-none">
+              Product Disclaimers
+            </h2>
+            <ul className="flex flex-col gap-3 text-xs sm:text-[13px] text-[#555555] leading-relaxed">
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9CA3AF] shrink-0 mt-2" />
+                <span>Account credentials are delivered after UPI payment verification.</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9CA3AF] shrink-0 mt-2" />
+                <span>This is a digital delivery item — no physical discs or boxes are shipped.</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9CA3AF] shrink-0 mt-2" />
+                <span>Unrestricted offline play is supported permanently. Online multiplayer modes are disabled.</span>
+              </li>
+            </ul>
             
-            <div className="mt-8 border-t border-white/5 pt-4 select-none">
-              <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider block mb-1">Specs Requirements</span>
-              <p className="text-xs text-zinc-400">Hardware specs are not provided. Please refer to official {game.platforms?.name || game.platform} Store listings.</p>
+            <div className="border-t border-[#F0F0F0] pt-4 flex flex-col gap-1 select-none">
+              <span className="text-xs font-bold text-[#111111]">System Requirements</span>
+              <p className="text-xs text-[#666666] leading-relaxed">
+                Please verify your PC meets the official hardware requirements on the {platformName} Store before purchasing.
+              </p>
             </div>
           </div>
         </section>
 
         {/* VERIFIED CUSTOMER REVIEWS */}
-        <section className="grid lg:grid-cols-12 gap-8 lg:gap-12 border-t border-white/8 pt-12 mb-16">
+        <section className="grid lg:grid-cols-12 gap-6 lg:gap-8 items-start border-t border-[#E5E5E5] pt-8 sm:pt-10">
           {/* Summary and review entry form */}
-          <div className="lg:col-span-4 space-y-6">
-            <h3 className="text-xl font-bold uppercase tracking-tight text-white select-none">Reviews Summary</h3>
+          <div className="lg:col-span-4 flex flex-col gap-5">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111] select-none">
+              Reviews Summary
+            </h2>
             
             {reviewsStats.count > 0 ? (
-              <div className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-4 select-none">
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 flex flex-col gap-4 shadow-xs select-none">
                 <div className="flex items-center gap-4">
-                  <span className="text-5xl font-black text-[#E00000]">{reviewsStats.avg}</span>
+                  <span className="text-4xl sm:text-5xl font-extrabold text-[#E00000] tracking-tight">
+                    {reviewsStats.avg}
+                  </span>
                   <div>
-                    <div className="flex gap-0.5 text-yellow-500 mb-0.5">
+                    <div className="flex gap-0.5 text-amber-500 mb-1">
                       {[...Array(5)].map((_, i) => (
-                        <Star key={i} className={`w-3.5 h-3.5 ${i < Math.round(reviewsStats.avg) ? "fill-yellow-500" : "text-zinc-700"}`} />
+                        <Star
+                          key={i}
+                          weight={i < Math.round(reviewsStats.avg) ? "fill" : "regular"}
+                          className={`w-4 h-4 ${i < Math.round(reviewsStats.avg) ? "text-amber-500" : "text-[#D4D4D8]"}`}
+                        />
                       ))}
                     </div>
-                    <span className="text-[10px] text-zinc-500 uppercase font-bold tracking-wider">{reviewsStats.count} Reviews</span>
+                    <span className="text-xs text-[#666666] font-medium">
+                      Based on {reviewsStats.count} {reviewsStats.count === 1 ? "review" : "reviews"}
+                    </span>
                   </div>
                 </div>
 
                 {/* Rating bars distribution list */}
-                <div className="space-y-1.5 text-xs text-zinc-400">
+                <div className="flex flex-col gap-2 text-xs text-[#555555]">
                   {reviewsStats.dist.map((cnt, idx) => {
                     const stars = idx + 1;
                     const percent = Math.round((cnt / reviewsStats.count) * 100);
                     return (
-                      <div key={idx} className="flex items-center gap-2">
-                        <span className="w-3 text-right">{stars}★</span>
-                        <div className="flex-1 bg-black/40 rounded-full h-2 overflow-hidden border border-white/5">
-                          <div className="bg-[#E00000] h-full" style={{ width: `${percent}%` }} />
+                      <div key={idx} className="flex items-center gap-2.5">
+                        <span className="w-6 text-right font-semibold text-[#333333]">{stars}★</span>
+                        <div className="flex-1 bg-[#F0F0F0] rounded-full h-2 overflow-hidden">
+                          <div className="bg-[#E00000] h-full rounded-full" style={{ width: `${percent}%` }} />
                         </div>
-                        <span className="w-8 text-right text-zinc-500">{percent}%</span>
+                        <span className="w-9 text-right text-[#777777] font-medium">{percent}%</span>
                       </div>
                     );
                   }).reverse()}
                 </div>
               </div>
             ) : (
-              <div className="bg-[#111111]/30 border border-white/8 rounded-2xl p-5 text-center text-xs text-zinc-500 select-none">
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 text-center text-xs text-[#666666] shadow-xs select-none">
                 No reviews yet. Share your feedback after checking out.
               </div>
             )}
 
             {/* Submission Block */}
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-5">
+            <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs">
               {!user ? (
-                <div className="text-center py-4 space-y-3">
-                  <p className="text-xs text-zinc-500">Please log in to submit a verified review.</p>
-                  <button onClick={() => navigate("/login")} className="bg-[#E00000] hover:bg-[#F00000] text-white text-xs font-bold px-4 py-2 rounded-lg uppercase transition min-h-[44px] w-full" aria-label="Login to leave review">Login</button>
+                <div className="text-center py-2 flex flex-col gap-3">
+                  <p className="text-xs text-[#666666]">Please sign in to submit a verified review.</p>
+                  <button
+                    onClick={() => navigate("/login")}
+                    className="bg-[#E00000] hover:bg-[#C80000] text-white text-sm font-bold px-4 py-2.5 rounded-xl transition min-h-[44px] w-full"
+                    aria-label="Sign in to leave review"
+                  >
+                    Sign In
+                  </button>
                 </div>
               ) : eligibility.reviewStatus === "pending" ? (
-                <div className="text-center py-4 select-none bg-amber-500/5 border border-amber-500/10 rounded-xl p-4">
-                  <Clock className="w-8 h-8 text-amber-500 mx-auto mb-2 animate-pulse" />
-                  <p className="text-xs text-amber-400 font-bold">Review Pending Approval</p>
-                  <p className="text-[10px] text-zinc-500 mt-1.5 leading-relaxed max-w-xs mx-auto">
-                    Your review is currently pending moderation. It will be visible on the store once approved by the admin.
+                <div className="text-center select-none bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col items-center gap-1.5">
+                  <Clock className="w-6 h-6 text-amber-600" />
+                  <p className="text-xs text-amber-800 font-bold">Review Pending Approval</p>
+                  <p className="text-xs text-amber-700 leading-relaxed">
+                    Your review is currently pending moderation and will appear once approved.
                   </p>
                 </div>
               ) : eligibility.reviewStatus === "approved" ? (
-                <div className="text-center py-4 select-none bg-green-500/5 border border-green-500/10 rounded-xl p-4">
-                  <CheckCircle className="w-8 h-8 text-green-500 mx-auto mb-2 animate-bounce" />
-                  <p className="text-xs text-green-400 font-bold">Review Approved</p>
-                  <p className="text-[10px] text-zinc-500 mt-1.5 leading-relaxed max-w-xs mx-auto">
-                    Your review is approved and now publicly visible on the game page. Thank you!
+                <div className="text-center select-none bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col items-center gap-1.5">
+                  <CheckCircle className="w-6 h-6 text-emerald-600" weight="fill" />
+                  <p className="text-xs text-emerald-800 font-bold">Review Approved</p>
+                  <p className="text-xs text-emerald-700 leading-relaxed">
+                    Your review is approved and publicly visible on this game page. Thank you!
                   </p>
                 </div>
               ) : !eligibility.hasPurchased ? (
-                <div className="text-center py-4 select-none">
-                  <Info className="w-8 h-8 text-[#E00000] mx-auto mb-2" />
-                  <p className="text-xs text-zinc-400 font-bold uppercase tracking-wider">Verified Buyer Required</p>
-                  <p className="text-[10px] text-zinc-500 mt-1.5 leading-normal max-w-xs mx-auto">Only clients who purchased this specific game can submit reviews.</p>
+                <div className="text-center py-2 select-none flex flex-col gap-1">
+                  <p className="text-xs text-[#111111] font-bold">Verified Buyer Required</p>
+                  <p className="text-xs text-[#666666] leading-relaxed max-w-xs mx-auto">
+                    Only customers who have purchased this game can submit a review.
+                  </p>
                 </div>
               ) : (
-                <form onSubmit={handleSubmitReview} className="space-y-4 text-left">
+                <form onSubmit={handleSubmitReview} className="flex flex-col gap-4 text-left">
                   {eligibility.reviewStatus === "rejected" && (
-                    <div className="bg-red-500/5 border border-red-500/10 rounded-xl p-3.5 text-left text-xs mb-2">
-                      <div className="flex gap-2 text-red-400 font-bold mb-1">
+                    <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 text-left text-xs">
+                      <div className="flex gap-2 text-red-700 font-bold mb-1">
                         <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>Previous Review Rejected</span>
                       </div>
-                      <p className="text-[10px] text-zinc-400 font-medium leading-relaxed">
-                        Your previous review for this game was rejected. You are welcome to submit a new review below.
+                      <p className="text-xs text-red-600 leading-relaxed">
+                        Your previous review was rejected. You are welcome to submit a new review below.
                       </p>
                     </div>
                   )}
-                  <span className="text-[10px] text-zinc-500 uppercase font-black block select-none">Write a Review</span>
+                  <span className="text-xs font-bold text-[#111111] block select-none">Write a Review</span>
                   
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-zinc-400 font-bold select-none">Rating:</span>
+                    <span className="text-xs text-[#666666] font-medium select-none">Rating:</span>
                     <div className="flex gap-0.5">
                       {[1, 2, 3, 4, 5].map((star) => (
                         <button
                           key={star}
                           type="button"
                           onClick={() => setRating(star)}
-                          className="text-yellow-500 transition"
+                          className="text-amber-500 transition"
                           aria-label={`Rate ${star} Stars`}
                         >
-                          <Star className={`w-5 h-5 ${star <= rating ? "fill-yellow-500 text-yellow-500" : "text-zinc-600"}`} />
+                          <Star
+                            weight={star <= rating ? "fill" : "regular"}
+                            className={`w-5 h-5 ${star <= rating ? "text-amber-500" : "text-[#D4D4D8]"}`}
+                          />
                         </button>
                       ))}
                     </div>
@@ -1056,75 +1275,93 @@ const GameDetails = () => {
                     required
                     maxLength={1000}
                     rows={4}
-                    placeholder="Provide your experience with the account delivery coordinates and offline setup..."
-                    className="w-full bg-[#080808] border border-white/8 rounded-xl p-3 text-xs text-white focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/30 outline-none transition"
+                    placeholder="Share your experience with delivery speed and game setup..."
+                    className="w-full bg-[#F8F8F8] focus:bg-white border border-[#E5E5E5] rounded-xl p-3 text-sm text-[#111111] placeholder-[#888888] focus:border-[#E00000] outline-none transition"
                   />
 
                   <button
                     type="submit"
                     disabled={reviewLoading}
-                    className="w-full bg-[#E00000] hover:bg-[#F00000] text-white py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider disabled:opacity-50 transition min-h-[44px]"
+                    className="w-full bg-[#E00000] hover:bg-[#C80000] text-white py-2.5 rounded-xl font-bold text-sm disabled:opacity-50 transition min-h-[44px]"
                     aria-label="Submit Verified Review"
                   >
                     {reviewLoading ? "Submitting..." : "Submit Review"}
                   </button>
                 </form>
-               )}
-             </div>
-           </div>
+              )}
+            </div>
+          </div>
 
           {/* Right: reviews list */}
-          <div className="lg:col-span-8 space-y-6">
-            <h3 className="text-xl font-bold uppercase tracking-tight text-white flex items-center gap-2 select-none">
-              Customer Reviews <span className="text-xs bg-white/5 border border-white/8 text-zinc-500 px-2 py-0.5 rounded">{dbReviews.length}</span>
-            </h3>
+          <div className="lg:col-span-8 flex flex-col gap-5">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111] flex items-center gap-2.5 select-none">
+              <span>Customer Reviews</span>
+              <span className="text-xs font-semibold bg-white border border-[#E5E5E5] text-[#555555] px-2.5 py-0.5 rounded-full">
+                {dbReviews.length}
+              </span>
+            </h2>
 
             {dbReviews.length > 0 ? (
-              <div className="space-y-4 max-h-[600px] overflow-y-auto pr-1">
-                {dbReviews.map((rev) => (
-                  <div key={rev.id} className="bg-[#111111] border border-white/8 rounded-2xl p-5 hover:border-white/20 transition">
-                    <div className="flex justify-between items-start gap-4 mb-2.5">
-                      <div>
-                        <h4 className="font-extrabold text-sm text-white">{rev.profiles?.full_name || "Verified Client"}</h4>
-                        <div className="flex gap-0.5 mt-1 select-none">
-                          {[...Array(5)].map((_, i) => (
-                            <Star key={i} className={`w-3 h-3 ${i < rev.rating ? "fill-yellow-500 text-yellow-500" : "text-zinc-700"}`} />
-                          ))}
+              <div className="flex flex-col gap-4 max-h-[600px] overflow-y-auto pr-1">
+                {dbReviews.map((rev) => {
+                  const authorName = rev.profiles?.full_name || "Verified Buyer";
+                  const authorInitial = authorName.trim().charAt(0).toUpperCase() || "V";
+                  return (
+                    <div key={rev.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-5 shadow-xs flex flex-col gap-3 transition">
+                      <div className="flex justify-between items-start gap-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-full bg-[#F2F2F2] border border-[#E5E5E5] flex items-center justify-center text-xs font-bold text-[#333333] shrink-0">
+                            {authorInitial}
+                          </div>
+                          <div>
+                            <h3 className="font-bold text-sm text-[#111111]">{authorName}</h3>
+                            <div className="flex gap-0.5 mt-0.5 select-none">
+                              {[...Array(5)].map((_, i) => (
+                                <Star
+                                  key={i}
+                                  weight={i < rev.rating ? "fill" : "regular"}
+                                  className={`w-3.5 h-3.5 ${i < rev.rating ? "text-amber-500" : "text-[#D4D4D8]"}`}
+                                />
+                              ))}
+                            </div>
+                          </div>
                         </div>
+                        <span className="text-xs text-[#777777] shrink-0 select-none">
+                          {new Date(rev.created_at).toLocaleDateString(undefined, {
+                            year: "numeric", month: "short", day: "numeric"
+                          })}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-zinc-500 font-mono select-none">
-                        {new Date(rev.created_at).toLocaleDateString(undefined, {
-                          year: "numeric", month: "short", day: "numeric"
-                        })}
-                      </span>
-                    </div>
 
-                    <div className="flex flex-wrap gap-2 mb-3">
-                      {rev.is_verified && (
-                        <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-bold bg-emerald-500/5 border border-emerald-500/10 px-2 py-0.5 rounded select-none">
-                          <Check className="w-3 h-3" /> Verified Purchase
-                        </span>
+                      {(rev.is_verified || rev.status === "pending" || rev.status === "rejected") && (
+                        <div className="flex flex-wrap gap-2">
+                          {rev.is_verified && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full select-none">
+                              <Check className="w-3 h-3" weight="bold" /> Verified Purchase
+                            </span>
+                          )}
+                          {rev.status === "pending" && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 font-semibold bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full select-none">
+                              <Clock className="w-3 h-3" /> Pending Approval
+                            </span>
+                          )}
+                          {rev.status === "rejected" && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-red-700 font-semibold bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-full select-none">
+                              <XCircle className="w-3 h-3" /> Rejected
+                            </span>
+                          )}
+                        </div>
                       )}
-                      {rev.status === "pending" && (
-                        <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 font-bold bg-amber-500/5 border border-amber-500/10 px-2 py-0.5 rounded select-none">
-                          <Clock className="w-3 h-3 animate-pulse" /> Pending Approval
-                        </span>
-                      )}
-                      {rev.status === "rejected" && (
-                        <span className="inline-flex items-center gap-1 text-[10px] text-red-400 font-bold bg-red-500/5 border border-red-500/10 px-2 py-0.5 rounded select-none">
-                          <XCircle className="w-3 h-3" /> Rejected
-                        </span>
-                      )}
-                    </div>
 
-                    <p className="text-zinc-300 text-xs leading-relaxed italic">
-                      "{rev.comment}"
-                    </p>
-                  </div>
-                ))}
+                      <p className="text-[#333333] text-sm leading-relaxed">
+                        {rev.comment}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
-              <div className="bg-[#111111]/30 border border-white/8 rounded-2xl p-8 text-center text-xs text-zinc-500 select-none">
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl p-8 text-center text-sm text-[#666666] shadow-xs select-none">
                 No reviews yet. Share your experience with the community.
               </div>
             )}
@@ -1132,14 +1369,14 @@ const GameDetails = () => {
         </section>
 
         {/* RELATED PRODUCTS */}
-        <section className="border-t border-white/8 pt-12">
+        <section className="border-t border-[#E5E5E5] pt-8 sm:pt-10 flex flex-col gap-8 sm:gap-10">
           {/* YOU MAY ALSO LIKE */}
           {recommendedLike.length > 0 && (
-            <div className="cg39-section">
-              <h3 className="cg39-section-heading text-xl sm:text-2xl font-black uppercase tracking-tight text-white">
+            <div className="flex flex-col gap-4">
+              <h3 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111]">
                 You <span className="text-[#E00000]">May Also Like</span>
               </h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 animate-fade-in">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5 animate-fade-in">
                 {recommendedLike.map(g => (
                   <GameCard key={g.id} game={g} />
                 ))}
@@ -1149,11 +1386,11 @@ const GameDetails = () => {
 
           {/* MORE FROM THIS CATEGORY */}
           {recommendedCategory.length > 0 && (
-            <div className="cg39-section">
-              <h3 className="cg39-section-heading text-xl sm:text-2xl font-black uppercase tracking-tight text-white">
+            <div className="flex flex-col gap-4">
+              <h3 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111]">
                 More From <span className="text-[#E00000]">This Category</span>
               </h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 animate-fade-in">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5 animate-fade-in">
                 {recommendedCategory.map(g => (
                   <GameCard key={g.id} game={g} />
                 ))}
@@ -1163,11 +1400,11 @@ const GameDetails = () => {
 
           {/* PLAYERS ALSO VIEWED */}
           {recommendedViewed.length > 0 && (
-            <div className="cg39-section">
-              <h3 className="cg39-section-heading text-xl sm:text-2xl font-black uppercase tracking-tight text-white">
+            <div className="flex flex-col gap-4">
+              <h3 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111]">
                 Players <span className="text-[#E00000]">Also Viewed</span>
               </h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 animate-fade-in">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5 animate-fade-in">
                 {recommendedViewed.map(g => (
                   <GameCard key={g.id} game={g} />
                 ))}
@@ -1177,11 +1414,11 @@ const GameDetails = () => {
 
           {/* MORE GREAT DEALS */}
           {recommendedDeals.length > 0 && (
-            <div className="cg39-section">
-              <h3 className="cg39-section-heading text-xl sm:text-2xl font-black uppercase tracking-tight text-white">
+            <div className="flex flex-col gap-4">
+              <h3 className="text-lg sm:text-xl font-bold tracking-tight text-[#111111]">
                 More Great <span className="text-[#E00000]">Deals</span>
               </h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 animate-fade-in">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5 animate-fade-in">
                 {recommendedDeals.map(g => (
                   <GameCard key={g.id} game={g} />
                 ))}
@@ -1190,6 +1427,144 @@ const GameDetails = () => {
           )}
         </section>
 
+        </div>
+      </div>
+
+      {/* STICKY BOTTOM PURCHASE BAR (Always fixed on mobile above bottom nav; scroll-activated on desktop) */}
+      <div
+        role="region"
+        aria-label="Quick purchase bar"
+        className={`fixed left-0 right-0 z-40 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:bottom-0 bg-white/95 backdrop-blur-md border-t border-[#E5E5E5] shadow-[0_-6px_24px_rgba(0,0,0,0.08)] transition-all duration-200 select-none ${
+          showDesktopStickyBar
+            ? "lg:translate-y-0 lg:opacity-100"
+            : "lg:translate-y-full lg:opacity-0 lg:pointer-events-none"
+        }`}
+      >
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-2.5 lg:py-3 flex items-center justify-between gap-2.5 sm:gap-4">
+          {/* Left: Desktop game summary / Mobile price summary */}
+          <div className="min-w-0 flex items-center gap-3 flex-1">
+            {/* Desktop mini cover + title + savings */}
+            <div className="hidden lg:flex items-center gap-3.5 min-w-0">
+              {game.image_url && !heroImgFailed && (
+                <img
+                  src={game.image_url}
+                  alt=""
+                  className="w-14 h-9 rounded-lg object-cover border border-[#E5E5E5] shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#111111] truncate max-w-[300px] xl:max-w-[420px]">
+                  {game.title}
+                </p>
+                <div className="flex items-center gap-2 text-xs text-[#666666]">
+                  <span>{platformName}</span>
+                  {hasDiscount && (
+                    <>
+                      <span>·</span>
+                      <span className="text-emerald-700 font-semibold">
+                        Save ₹{savings.toLocaleString()} vs Steam
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Mobile compact price & discount block */}
+            <div className="flex flex-col lg:hidden min-w-0">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg sm:text-xl font-extrabold text-[#111111] tracking-tight leading-none">
+                  ₹{salePrice.toLocaleString()}
+                </span>
+                {hasDiscount && (
+                  <span className="text-[11px] text-[#888888] line-through leading-none">
+                    ₹{steamPrice.toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                {hasDiscount ? (
+                  <>
+                    <span className="bg-[#E00000] text-white text-[10px] font-bold px-1.5 py-0.5 rounded leading-none shrink-0">
+                      -{discountPercentage}%
+                    </span>
+                    <span className="hidden min-[340px]:inline text-[11px] text-emerald-700 font-semibold truncate">
+                      Save ₹{savings.toLocaleString()}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-[#666666] font-medium truncate">
+                    {platformName}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Desktop price + Action buttons */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="hidden lg:flex items-baseline gap-2.5 mr-2">
+              {hasDiscount && (
+                <span className="bg-[#E00000] text-white text-xs font-bold px-2.5 py-0.5 rounded-md">
+                  -{discountPercentage}% OFF
+                </span>
+              )}
+              {hasDiscount && (
+                <span className="text-sm text-[#888888] line-through font-medium">
+                  ₹{steamPrice.toLocaleString()}
+                </span>
+              )}
+              <span className="text-2xl font-extrabold text-[#111111] tracking-tight">
+                ₹{salePrice.toLocaleString()}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleBuyNow}
+              disabled={buyNowLoading}
+              className="h-10 sm:h-11 px-3.5 sm:px-6 bg-[#E00000] hover:bg-[#C80000] text-white rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50 whitespace-nowrap"
+              aria-label={`Buy ${game.title} now`}
+            >
+              <span>{buyNowLoading ? "Processing..." : "Buy Now"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddToCart}
+              disabled={cartLoading}
+              className="w-10 h-10 sm:w-11 sm:h-11 lg:w-auto lg:px-4 rounded-xl border border-[#E5E5E5] hover:border-[#D4D4D4] bg-white hover:bg-[#FAFAFA] text-[#1A1A1A] text-sm font-semibold flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50 shrink-0"
+              aria-label={isInCart ? "Added to Cart" : "Add to Cart"}
+              title={isInCart ? "Added to Cart" : "Add to Cart"}
+            >
+              {isInCart ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-600" weight="bold" />
+                  <span className="hidden lg:inline text-emerald-700">In Cart</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingCart className="w-4 h-4 text-[#333333]" />
+                  <span className="hidden lg:inline">Add to Cart</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleWishlist}
+              disabled={wishlistLoading}
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-[#E5E5E5] hover:border-[#D4D4D4] bg-white hover:bg-[#FAFAFA] flex items-center justify-center transition active:scale-[0.98] shrink-0"
+              aria-label={inWishlist ? "Remove from wishlist" : "Add to wishlist"}
+              title={inWishlist ? "Saved to Wishlist" : "Save to Wishlist"}
+            >
+              <Heart
+                weight={inWishlist ? "fill" : "regular"}
+                className={`w-4 h-4 sm:w-5 sm:h-5 ${inWishlist ? "text-[#E00000]" : "text-[#555555]"}`}
+              />
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

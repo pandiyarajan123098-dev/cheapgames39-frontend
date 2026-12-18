@@ -3,7 +3,6 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { 
   SquaresFour,
-  GameController,
   Package,
   Users,
   Folders,
@@ -39,12 +38,14 @@ import {
   Copy,
   Lock,
   LockOpen,
+  Sparkle,
   X
 } from "@phosphor-icons/react";
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
-import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
+import { PlatformBadge, getPlatformAccountType, GameIcon } from "../components/PlatformBadge";
 import { PlatformIcon } from "../components/PlatformIcon";
+import { invalidateApiCache } from "../utils/apiCache";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -164,7 +165,9 @@ const Admin = () => {
     overview: '',
     story: '',
     gameplay: '',
-    features: ['']
+    features: [''],
+    account_note: '',
+    included_games_text: ''
   });
 
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -180,6 +183,8 @@ const Admin = () => {
   const [gameCategoryFilter, setGameCategoryFilter] = useState("ALL");
   const [gameStockFilter, setGameStockFilter] = useState("ALL");
   const [gameSort, setGameSort] = useState("newest");
+  const [quickAddGameId, setQuickAddGameId] = useState("");
+  const [flagUpdatingId, setFlagUpdatingId] = useState(null);
 
   // Order update helper states
   const [tempNotes, setTempNotes] = useState("");
@@ -306,8 +311,9 @@ const Admin = () => {
     refreshAllData();
   }, [user, navigate, refreshAllData]);
 
-  // Fetch activity logs automatically when activeTab changes to activity or search changes
+  // Fetch activity logs and reset quick-add selector when activeTab changes
   useEffect(() => {
+    setQuickAddGameId("");
     if (activeTab === "activity") {
       fetchActivityLogs(1);
     }
@@ -600,30 +606,53 @@ const Admin = () => {
   };
 
   /* ================= GAMES CRUD ================= */
-  const handleOpenAddGame = () => {
+  const handleOpenAddGame = (preset = {}) => {
     setEditingGame(null);
     const firstRegularCat = categories.find(c => c.name.toLowerCase() !== "banners" && c.name.toLowerCase() !== "promo banners");
+    const bundleCat = categories.find(c => c.name.toLowerCase() === "bundle games");
     const steamPlat = platforms.find(p => p.slug === 'steam');
+    const useBundleCat = preset.is_bundle && bundleCat;
     setGameFormData({
       title: '',
       description: '',
       steam_price: '',
       price: '',
-      category_id: firstRegularCat?.id?.toString() || '',
+      category_id: useBundleCat ? bundleCat.id.toString() : (firstRegularCat?.id?.toString() || ''),
       platform: 'Steam',
       platform_id: steamPlat?.id || '',
       image_url: '',
-      is_new: false,
-      is_bundle: false,
+      is_new: Boolean(preset.is_new),
+      is_bundle: Boolean(preset.is_bundle),
       in_stock: true,
       display_order: '',
-      is_structured: false,
+      is_structured: Boolean(preset.is_bundle),
       overview: '',
       story: '',
       gameplay: '',
-      features: ['']
+      features: [''],
+      account_note: preset.is_bundle ? 'All included games in this Combo Pack are provided inside ONE single Steam account.' : '',
+      included_games_text: ''
     });
     setShowGameModal(true);
+  };
+
+  const handleToggleGameFlag = async (gameId, flags, successMsg) => {
+    if (!gameId) return;
+    try {
+      setFlagUpdatingId(gameId);
+      await axios.patch(`${API}/games/${gameId}/flags`, flags, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      invalidateApiCache("/games");
+      toast.success(successMsg || "Game updated");
+      setQuickAddGameId("");
+      await fetchGames();
+    } catch (err) {
+      console.error("Toggle game flag error:", err);
+      toast.error(err.response?.data?.error || "Failed to update game");
+    } finally {
+      setFlagUpdatingId(null);
+    }
   };
 
   const handleEditGame = (game) => {
@@ -634,6 +663,8 @@ const Admin = () => {
     let story = '';
     let gameplay = '';
     let features = [''];
+    let accountNote = '';
+    let includedGamesText = '';
 
     if (game.description && game.description.trim().startsWith('{')) {
       try {
@@ -643,6 +674,17 @@ const Admin = () => {
         story = parsed.story || '';
         gameplay = parsed.gameplay || '';
         features = Array.isArray(parsed.features) && parsed.features.length > 0 ? parsed.features : [''];
+        accountNote = parsed.account_note || '';
+        if (Array.isArray(parsed.included_games) && parsed.included_games.length > 0) {
+          if (typeof parsed.included_games[0] === 'string') {
+            includedGamesText = parsed.included_games.join('\n');
+          } else {
+            includedGamesText = parsed.included_games
+              .filter(g => g && Array.isArray(g.games))
+              .map(g => `## ${g.tier || 'Included Games'}\n${g.games.join('\n')}`)
+              .join('\n\n');
+          }
+        }
       } catch (e) {
         // fallback
       }
@@ -665,7 +707,9 @@ const Admin = () => {
       overview: isStructured ? overview : '',
       story: isStructured ? story : '',
       gameplay: isStructured ? gameplay : '',
-      features: features
+      features: features,
+      account_note: accountNote,
+      included_games_text: includedGamesText
     });
     setShowGameModal(true);
   };
@@ -704,6 +748,38 @@ const Admin = () => {
           gameplay: gameFormData.gameplay.trim(),
           features: cleanedFeatures
         };
+
+        if (gameFormData.account_note?.trim()) {
+          structuredObj.account_note = gameFormData.account_note.trim();
+        }
+
+        if (gameFormData.included_games_text?.trim()) {
+          const lines = gameFormData.included_games_text.split(/\r?\n/);
+          const grouped = [];
+          let currentGroup = null;
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            if (line.startsWith('##')) {
+              const tierName = line.replace(/^##+\s*/, '').trim() || 'Included Games';
+              currentGroup = { tier: tierName, games: [] };
+              grouped.push(currentGroup);
+            } else {
+              if (!currentGroup) {
+                currentGroup = { tier: 'Included Games', games: [] };
+                grouped.push(currentGroup);
+              }
+              currentGroup.games.push(line);
+            }
+          }
+
+          const nonEmptyGroups = grouped.filter(g => g.games.length > 0);
+          if (nonEmptyGroups.length > 0) {
+            structuredObj.included_games = nonEmptyGroups;
+          }
+        }
+
         finalDescription = JSON.stringify(structuredObj);
       }
 
@@ -737,6 +813,7 @@ const Admin = () => {
       }
       setShowGameModal(false);
       setEditingGame(null);
+      invalidateApiCache("/games");
       fetchGames();
       fetchStats();
     } catch (err) {
@@ -753,6 +830,7 @@ const Admin = () => {
       });
       toast.success("Game removed from catalog");
       logActivity("Deleted Game", `Game #${id}`, "warning");
+      invalidateApiCache("/games");
       fetchGames();
       fetchStats();
     } catch (err) {
@@ -1045,10 +1123,27 @@ const Admin = () => {
     return orders.filter(o => o.transaction_id);
   }, [orders]);
 
+  const nonBannerGames = useMemo(() => {
+    return games.filter(g => {
+      const cat = (g.categories?.name || "").toLowerCase();
+      return cat !== "banners" && cat !== "promo banners";
+    });
+  }, [games]);
+
+  const latestCollectionGames = useMemo(() => {
+    return nonBannerGames.filter(g => g.is_new === true);
+  }, [nonBannerGames]);
+
+  const comboCollectionGames = useMemo(() => {
+    return nonBannerGames.filter(g => g.is_bundle === true || g.categories?.name?.toLowerCase() === "bundle games");
+  }, [nonBannerGames]);
+
   // Sidebar navigation elements
   const sidebarItemsStore = [
     { id: "dashboard", label: "Dashboard", icon: <SquaresFour className="w-5 h-5" /> },
-    { id: "products", label: "Games", icon: <GameController className="w-5 h-5" /> },
+    { id: "products", label: "Games", icon: <GameIcon className="w-5 h-5" /> },
+    { id: "latest", label: "Latest Games", icon: <Sparkle className="w-5 h-5" /> },
+    { id: "combos", label: "Combo Games", icon: <Package className="w-5 h-5" /> },
     { id: "banners", label: "Banners", icon: <Monitor className="w-5 h-5" /> },
     { id: "orders", label: "Orders", icon: <Package className="w-5 h-5" /> },
     { id: "reviews", label: "Reviews", icon: <Star className="w-5 h-5" /> },
@@ -1438,7 +1533,7 @@ const Admin = () => {
                     <span className="text-[10px] text-zinc-500 font-bold mt-1.5 block">Games Listed</span>
                   </div>
                   <div className="w-11 h-11 rounded-lg bg-red-50 text-[#E10600] flex items-center justify-center shrink-0 border border-red-100">
-                    <GameController className="w-5.5 h-5.5" />
+                    <GameIcon className="w-5 h-5" />
                   </div>
                 </div>
               </div>
@@ -1918,7 +2013,7 @@ const Admin = () => {
                   <p className="text-xs text-zinc-500 mt-1">Manage game parameters, pricing, platform accounts, and stock status.</p>
                 </div>
                 <button
-                  onClick={handleOpenAddGame}
+                  onClick={() => handleOpenAddGame()}
                   className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all hover:shadow-md flex items-center justify-center gap-1.5 shadow-sm cursor-pointer min-h-[42px]"
                 >
                   <Plus className="w-4 h-4" weight="bold" /> Add Game
@@ -2178,7 +2273,7 @@ const Admin = () => {
                               <td className="py-4 px-6 text-center">
                                 <div className="flex justify-center items-center gap-1.5">
                                   <button 
-                                    onClick={() => window.open(`/game/${game.id}`, '_blank')}
+                                    onClick={() => { const w = window.open(`/game/${game.id}`, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }}
                                     className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-white cursor-pointer"
                                     title="View Product"
                                     aria-label="View game"
@@ -2286,7 +2381,7 @@ const Admin = () => {
                             
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button 
-                                onClick={() => window.open(`/game/${game.id}`, '_blank')}
+                                onClick={() => { const w = window.open(`/game/${game.id}`, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; }}
                                 className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 text-zinc-700 rounded-lg border border-zinc-200 bg-white active:scale-95 transition cursor-pointer"
                                 title="View Product"
                                 aria-label="View game"
@@ -2319,6 +2414,180 @@ const Admin = () => {
               )}
             </div>
           )}
+
+          {/* 3B. LATEST GAMES & COMBO GAMES CURATED MANAGERS */}
+          {(activeTab === "latest" || activeTab === "combos") && (() => {
+            const isLatest = activeTab === "latest";
+            const flagKey = isLatest ? "is_new" : "is_bundle";
+            const sectionTitle = isLatest ? "Latest Games" : "Combo Games";
+            const sectionDesc = isLatest
+              ? "Manage new release titles featured in the Home page Latest Games section."
+              : "Create and manage multi-game combo packs featured in the Home page Combo Games section.";
+            const ctaLabel = isLatest ? "Add New Latest Game" : "Create Combo Game";
+            const list = isLatest ? latestCollectionGames : comboCollectionGames;
+            const existingIds = new Set(list.map(g => g.id));
+            const availableToAdd = nonBannerGames.filter(g => !existingIds.has(g.id));
+
+            return (
+              <div className="space-y-6 animate-fade-in text-left">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <h1 className="text-2xl font-black text-zinc-900 uppercase tracking-tight">{sectionTitle}</h1>
+                      <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700 font-extrabold text-xs">
+                        {list.length} {list.length === 1 ? "Game" : "Games"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-500 mt-1">{sectionDesc}</p>
+                  </div>
+                  <button
+                    onClick={() => handleOpenAddGame(isLatest ? { is_new: true } : { is_bundle: true })}
+                    className="bg-[#E10600] hover:bg-[#C80500] text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all hover:shadow-md flex items-center justify-center gap-1.5 shadow-sm cursor-pointer min-h-[42px]"
+                  >
+                    <Plus className="w-4 h-4" weight="bold" /> {ctaLabel}
+                  </button>
+                </div>
+
+                {/* Quick-add existing store game */}
+                <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                  <select
+                    value={quickAddGameId}
+                    onChange={(e) => setQuickAddGameId(e.target.value)}
+                    className="flex-1 h-10 bg-zinc-50 border border-[#E5E5E5] rounded-xl px-3.5 text-xs font-semibold text-zinc-800 outline-none focus:border-[#E10600]"
+                    aria-label={`Select existing game to add to ${sectionTitle}`}
+                  >
+                    <option value="">Select an existing store game to add to {sectionTitle}...</option>
+                    {availableToAdd.map(g => (
+                      <option key={g.id} value={g.id}>
+                        {g.title} — ₹{g.price} ({g.platforms?.name || g.platform || "Steam"})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!quickAddGameId || flagUpdatingId === quickAddGameId}
+                    onClick={() => handleToggleGameFlag(
+                      quickAddGameId,
+                      { [flagKey]: true },
+                      `Added to ${sectionTitle}`
+                    )}
+                    className="bg-zinc-900 hover:bg-black disabled:opacity-40 text-white px-5 h-10 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shrink-0"
+                  >
+                    {flagUpdatingId === quickAddGameId ? "Adding..." : `Add to ${sectionTitle}`}
+                  </button>
+                </div>
+
+                {loadingGames ? (
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-16 flex justify-center items-center shadow-xs">
+                    <ArrowClockwise className="w-8 h-8 text-[#E10600] animate-spin" />
+                  </div>
+                ) : list.length === 0 ? (
+                  <div className="bg-white border border-[#E5E5E5] rounded-2xl p-12 text-center text-zinc-400 text-xs shadow-xs">
+                    No games in {sectionTitle} yet. Click "{ctaLabel}" or pick an existing game above.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="hidden md:block bg-white border border-[#E5E5E5] rounded-2xl overflow-hidden shadow-xs">
+                      <table className="min-w-full divide-y divide-[#E5E5E5] text-left text-xs">
+                        <thead>
+                          <tr className="text-[10px] text-zinc-500 bg-zinc-50 font-black uppercase tracking-wider select-none border-b border-[#E5E5E5]">
+                            <th className="py-3.5 px-6">Image</th>
+                            <th className="py-3.5 px-6">Game Title</th>
+                            <th className="py-3.5 px-6">Genre</th>
+                            <th className="py-3.5 px-6">Price</th>
+                            <th className="py-3.5 px-6">Stock</th>
+                            <th className="py-3.5 px-6 text-center">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {list.map(game => (
+                            <tr key={game.id} className="hover:bg-zinc-50/70 transition duration-150">
+                              <td className="py-4 px-6 shrink-0">
+                                <img src={game.image_url || "/placeholder.jpg"} alt={game.title} loading="lazy" decoding="async" className="w-12 h-9 object-cover rounded-lg bg-zinc-100 border border-zinc-200/60" />
+                              </td>
+                              <td className="py-4 px-6">
+                                <span className="font-bold text-zinc-900 text-sm block">{game.title}</span>
+                                <span className="text-[10px] text-zinc-500 font-bold uppercase">{game.platforms?.name || game.platform || "Steam"}</span>
+                              </td>
+                              <td className="py-4 px-6 text-zinc-600 font-bold uppercase tracking-wider text-[10px]">
+                                {game.categories?.name || "Uncategorized"}
+                              </td>
+                              <td className="py-4 px-6 font-black text-zinc-900 text-sm">
+                                ₹{game.price}
+                                {game.steam_price > game.price && (
+                                  <span className="ml-2 text-zinc-400 line-through text-xs font-semibold">₹{game.steam_price}</span>
+                                )}
+                              </td>
+                              <td className="py-4 px-6">
+                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                  game.in_stock !== false ? "bg-green-50 text-[#16A34A] border border-green-100" : "bg-red-50 text-[#DC2626] border border-red-100"
+                                }`}>
+                                  {game.in_stock !== false ? "In Stock" : "Out of Stock"}
+                                </span>
+                              </td>
+                              <td className="py-4 px-6 text-center">
+                                <div className="flex justify-center items-center gap-1.5">
+                                  <button
+                                    onClick={() => handleEditGame(game)}
+                                    className="p-2 hover:bg-zinc-100 text-zinc-600 hover:text-zinc-900 rounded-lg transition border border-zinc-200 bg-white cursor-pointer"
+                                    title="Edit game"
+                                  >
+                                    <PencilSimple className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    disabled={flagUpdatingId === game.id}
+                                    onClick={() => handleToggleGameFlag(game.id, { [flagKey]: false }, `Removed from ${sectionTitle}`)}
+                                    className="px-2.5 py-1.5 hover:bg-amber-50 text-amber-700 rounded-lg transition border border-amber-200 bg-amber-50/40 text-[10px] font-bold uppercase cursor-pointer"
+                                    title={`Remove from ${sectionTitle} (keeps game in store)`}
+                                  >
+                                    Remove
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteGame(game.id)}
+                                    className="p-2 hover:bg-red-50 text-red-500 hover:text-red-700 rounded-lg transition border border-red-100 bg-red-50/20 cursor-pointer"
+                                    title="Delete game permanently"
+                                  >
+                                    <Trash className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Cards */}
+                    <div className="flex flex-col gap-3 md:hidden">
+                      {list.map(game => (
+                        <div key={game.id} className="bg-white border border-[#E5E5E5] rounded-2xl p-4 shadow-xs space-y-3 text-xs">
+                          <div className="flex gap-3 items-center">
+                            <img src={game.image_url || "/placeholder.jpg"} alt={game.title} loading="lazy" decoding="async" className="w-16 h-12 object-cover rounded-lg bg-zinc-100 shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <h4 className="font-bold text-zinc-950 text-sm truncate">{game.title}</h4>
+                              <span className="text-[10px] text-zinc-500 font-bold uppercase">{game.categories?.name || "Uncategorized"} · ₹{game.price}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 pt-1 border-t border-zinc-100">
+                            <button onClick={() => handleEditGame(game)} className="flex-1 py-2 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-xl font-bold text-zinc-700 cursor-pointer">
+                              Edit
+                            </button>
+                            <button
+                              disabled={flagUpdatingId === game.id}
+                              onClick={() => handleToggleGameFlag(game.id, { [flagKey]: false }, `Removed from ${sectionTitle}`)}
+                              className="flex-1 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl font-bold text-amber-800 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 4. CUSTOMERS */}
           {activeTab === "users" && (
@@ -4091,14 +4360,18 @@ const Admin = () => {
                       </div>
 
                       <div>
-                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">Steam Price / MRP (₹) [Crossed]</label>
+                        <label className="text-zinc-400 font-bold uppercase text-[9px] block mb-1">
+                          {gameFormData.is_bundle
+                            ? "Original Price (₹) [Optional — Leave Blank for Sales Only]"
+                            : "Steam Price / MRP (₹) [Optional]"}
+                        </label>
                         <input
                           type="number"
                           step="0.01"
                           value={gameFormData.steam_price}
                           onChange={(e) => setGameFormData({ ...gameFormData, steam_price: e.target.value })}
                           className="w-full h-10 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3.5 text-zinc-800 bg-white font-semibold transition"
-                          placeholder="999.00"
+                          placeholder={gameFormData.is_bundle ? "Leave blank for no original price" : "999.00"}
                         />
                       </div>
                     </>
@@ -4309,6 +4582,45 @@ const Admin = () => {
                               ))}
                             </div>
                           </div>
+
+                          {(gameFormData.is_bundle || gameFormData.account_note || gameFormData.included_games_text) && (
+                            <div className="space-y-3 pt-3 border-t border-zinc-200">
+                              <div>
+                                <label className="text-zinc-500 font-bold uppercase text-[9px] block mb-1">
+                                  Single Steam Account Delivery Note (Combo Pack)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={gameFormData.account_note}
+                                  onChange={(e) => setGameFormData({ ...gameFormData, account_note: e.target.value })}
+                                  className="w-full h-9 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg px-3 text-zinc-800 placeholder-zinc-400 bg-white font-semibold transition"
+                                  placeholder="e.g. All included games are provided in ONE single Steam account."
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex items-center justify-between mb-1">
+                                  <label className="text-zinc-500 font-bold uppercase text-[9px] block">
+                                    Included Combo Games (One game per line; start tier headers with ##)
+                                  </label>
+                                  <span className="text-[10px] font-bold text-[#E10600]">
+                                    {gameFormData.included_games_text
+                                      ? gameFormData.included_games_text
+                                          .split(/\r?\n/)
+                                          .filter(l => l.trim() && !l.trim().startsWith('##')).length
+                                      : 0}{" "}
+                                    games
+                                  </span>
+                                </div>
+                                <textarea
+                                  value={gameFormData.included_games_text}
+                                  onChange={(e) => setGameFormData({ ...gameFormData, included_games_text: e.target.value })}
+                                  className="w-full h-40 border border-[#E5E5E5] focus:outline-none focus:ring-1 focus:ring-[#E10600] rounded-lg p-3 text-xs text-zinc-800 placeholder-zinc-400 bg-white font-mono transition"
+                                  placeholder={"## S-Tier – Top Blockbusters\nRed Dead Redemption 2\nGrand Theft Auto V"}
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

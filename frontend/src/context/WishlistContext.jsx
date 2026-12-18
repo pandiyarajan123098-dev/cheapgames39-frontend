@@ -4,6 +4,7 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useMemo,
 } from "react";
 import axios from "axios";
 import { supabase } from "../lib/supabase";
@@ -151,24 +152,28 @@ export const WishlistProvider = ({ children }) => {
     }
   };
 
-  const isGameInWishlist = (gameId) => {
+  const isGameInWishlist = useCallback((gameId) => {
     return wishlist.some((item) => String(item.game_id || item.games?.id) === String(gameId));
-  };
+  }, [wishlist]);
 
   const wishlistCount = wishlist.length;
 
+  const value = useMemo(
+    () => ({
+      wishlist,
+      wishlistCount,
+      loading: loading || (authLoading && !user),
+      error,
+      toggleWishlist,
+      isGameInWishlist,
+      refreshWishlist: fetchWishlist,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [wishlist, wishlistCount, loading, authLoading, user, error, isGameInWishlist, fetchWishlist]
+  );
+
   return (
-    <WishlistContext.Provider
-      value={{
-        wishlist,
-        wishlistCount,
-        loading: loading || (authLoading && !user),
-        error,
-        toggleWishlist,
-        isGameInWishlist,
-        refreshWishlist: fetchWishlist,
-      }}
-    >
+    <WishlistContext.Provider value={value}>
       {children}
     </WishlistContext.Provider>
   );

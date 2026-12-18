@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'sonner';
@@ -8,336 +8,182 @@ import {
   Envelope as EnvelopeSimple,
   LockSimple,
   SignIn as LogIn,
-  Warning as AlertCircle,
+  CircleNotch as Loader2,
 } from "@phosphor-icons/react";
-import ReCAPTCHA from "react-google-recaptcha";
-import AuthLayout from '../components/AuthLayout';
-import axios from 'axios';
-
-/* ── reCAPTCHA key ────────────────────────────────────────────────────
-   Uses environment variable if configured, otherwise falls back to
-   Google's official universal v2 test key (always passes).
-──────────────────────────────────────────────────────────────────────── */
-const recaptchaSiteKey =
-  process.env.REACT_APP_RECAPTCHA_SITE_KEY ||
-  "6LeIxAcTAAAAAJcZVRqyCQupg8m73n3VB13sg8g3";
-
-const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
-
-/* ── Shared input style ─────────────────────────────────────────────── */
-const inputCls =
-  "w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-4 text-sm text-[#111111] placeholder-[#BBBBBB] focus:outline-none focus:border-[#FF0000] focus:ring-2 focus:ring-[#FF0000]/10 transition";
+import AuthLayout, { AuthCard, AUTH_INPUT_CLASS } from '../components/AuthLayout';
 
 const Login = () => {
-  const { login, loginWithGoogle } = useAuth();
+  const { login, user, loading: authLoading, authError, clearAuthError } = useAuth();
   const navigate = useNavigate();
 
   const [formData, setFormData]     = useState({ email: '', password: '' });
   const [loading, setLoading]       = useState(false);
   const [showPassword, setShowPass] = useState(false);
-  const [captchaToken, setCaptcha]  = useState(null);
   const [error, setError]           = useState('');
+
+  useEffect(() => {
+    if (!authLoading && user && !loading) {
+      navigate("/", { replace: true });
+    }
+  }, [authLoading, user, loading, navigate]);
+
+  useEffect(() => {
+    if (authError) {
+      setError(authError);
+      toast.error(authError);
+      clearAuthError();
+    }
+  }, [authError, clearAuthError]);
 
   /* ── Handlers ─────────────────────────────────────────────── */
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (!formData.email || !formData.password) {
-      setError('Please fill in all fields.');
+    const cleanEmail = formData.email.trim();
+    if (!cleanEmail || !formData.password) {
+      setError('Please enter your email and password.');
       return;
     }
 
-    if (!captchaToken) {
-      toast.error("Please complete the verification check.");
-      return;
-    }
-
+    // reCAPTCHA verification temporarily disabled
     setLoading(true);
     try {
-      // Server-side reCAPTCHA token verification
-      const verifyRes = await axios.post(`${API}/verify-captcha`, { token: captchaToken });
-      if (!verifyRes.data.success) {
-        throw new Error("Captcha verification failed. Please try again.");
-      }
-
-      await login(formData.email, formData.password);
+      await login(cleanEmail, formData.password);
       toast.success("Welcome back!");
       setTimeout(() => navigate("/"), 800);
     } catch (err) {
       const errMsg = err.response?.data?.error || err.message || "Invalid email or password";
-      setError("Unable to sign in. Please check your details and try again.");
+      setError("Invalid email or password. Please check your details and try again.");
       toast.error(errMsg);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGoogleLogin = async () => {
-    try {
-      await loginWithGoogle();
-    } catch (err) {
-      toast.error(err.message || "Google sign-in failed");
-    }
-  };
-
   /* ── Render ───────────────────────────────────────────────── */
   return (
     <AuthLayout>
-      {/* Auth card */}
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E7E7E7",
-          borderRadius: 20,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.08)",
-          padding: "36px 36px 32px",
-          width: "100%",
-          maxWidth: 460,
-        }}
-        className="sm:px-10 px-6"
+      <AuthCard
+        title="Sign In"
+        subtitle="Welcome back. Sign in to track orders and access your games."
+        error={error}
       >
-        {/* Heading */}
-        <div style={{ marginBottom: 24 }}>
-          <h1
-            style={{
-              fontSize: 22,
-              fontWeight: 900,
-              textTransform: "uppercase",
-              letterSpacing: "-0.3px",
-              color: "#111111",
-              margin: 0,
-            }}
-          >
-            Welcome Back
-          </h1>
-          <p style={{ fontSize: 12, color: "#888888", marginTop: 6, lineHeight: 1.6 }}>
-            Sign in to continue shopping and manage your orders.
-          </p>
-        </div>
-
-        {/* Inline error */}
-        {error && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 10,
-              background: "#FFF1F1",
-              border: "1px solid #FFCCCC",
-              borderRadius: 10,
-              padding: "10px 14px",
-              marginBottom: 20,
-              fontSize: 12,
-              color: "#CC0000",
-              fontWeight: 600,
-            }}
-          >
-            <AlertCircle weight="bold" style={{ width: 15, height: 15, marginTop: 1, flexShrink: 0 }} />
-            <span>{error}</span>
-          </div>
-        )}
-
         {/* Form */}
-        <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
 
           {/* Email */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="flex flex-col gap-1.5">
             <label
               htmlFor="login-email"
-              style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#888888" }}
+              className="text-[11px] font-bold uppercase tracking-wider text-[#555555] select-none"
             >
               Email Address
             </label>
-            <div style={{ position: "relative" }}>
+            <div className="relative">
               <EnvelopeSimple
-                weight="bold"
-                style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
+                weight="regular"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
               />
               <input
                 id="login-email"
                 type="email"
                 value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                onChange={(e) => {
+                  setFormData({ ...formData, email: e.target.value });
+                  if (error) setError('');
+                }}
                 required
                 autoComplete="email"
-                placeholder="your@email.com"
-                style={{ height: 52, paddingLeft: 42, paddingRight: 16 }}
-                className={inputCls}
+                placeholder="you@example.com"
+                className={AUTH_INPUT_CLASS}
               />
             </div>
           </div>
 
           {/* Password */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <label
-              htmlFor="login-password"
-              style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#888888" }}
-            >
-              Password
-            </label>
-            <div style={{ position: "relative" }}>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 select-none">
+              <label
+                htmlFor="login-password"
+                className="text-[11px] font-bold uppercase tracking-wider text-[#555555]"
+              >
+                Password
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-[11px] font-bold text-[#666666] hover:text-[#E00000] transition"
+              >
+                Forgot password?
+              </Link>
+            </div>
+            <div className="relative">
               <LockSimple
-                weight="bold"
-                style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "#AAAAAA", pointerEvents: "none" }}
+                weight="regular"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
               />
               <input
                 id="login-password"
                 type={showPassword ? "text" : "password"}
                 value={formData.password}
-                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                onChange={(e) => {
+                  setFormData({ ...formData, password: e.target.value });
+                  if (error) setError('');
+                }}
                 required
                 autoComplete="current-password"
-                placeholder="••••••••"
-                style={{ height: 52, paddingLeft: 42, paddingRight: 48 }}
-                className={inputCls}
+                placeholder="Enter your password"
+                className={`${AUTH_INPUT_CLASS} pr-11`}
               />
               <button
                 type="button"
                 onClick={() => setShowPass(!showPassword)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                style={{
-                  position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-                  background: "none", border: "none", cursor: "pointer",
-                  color: "#AAAAAA", padding: 6, display: "flex", alignItems: "center", justifyContent: "center",
-                  minWidth: 32, minHeight: 32,
-                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 text-[#777777] hover:text-[#111111] rounded-lg transition flex items-center justify-center"
               >
                 {showPassword
-                  ? <EyeOff weight="bold" style={{ width: 16, height: 16 }} />
-                  : <Eye weight="bold" style={{ width: 16, height: 16 }} />}
+                  ? <EyeOff weight="regular" className="w-4 h-4" />
+                  : <Eye weight="regular" className="w-4 h-4" />}
               </button>
-            </div>
-            {/* Forgot password — right aligned */}
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
-              <Link
-                to="/forgot-password"
-                style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", color: "#999999", textDecoration: "none" }}
-                onMouseEnter={(e) => (e.currentTarget.style.color = "#FF0000")}
-                onMouseLeave={(e) => (e.currentTarget.style.color = "#999999")}
-              >
-                Forgot password?
-              </Link>
             </div>
           </div>
 
-          {/* reCAPTCHA */}
-          <div style={{ display: "flex", justifyContent: "center" }}>
-            <ReCAPTCHA
-              sitekey={recaptchaSiteKey}
-              onChange={(token) => setCaptcha(token)}
-              theme="light"
-            />
-          </div>
+          {/* reCAPTCHA temporarily disabled */}
 
           {/* Sign in button */}
           <button
             type="submit"
             disabled={loading}
-            style={{
-              height: 52,
-              background: loading ? "#CC0000" : "#FF0000",
-              color: "#FFFFFF",
-              border: "none",
-              borderRadius: 12,
-              fontSize: 13,
-              fontWeight: 800,
-              textTransform: "uppercase",
-              letterSpacing: "0.08em",
-              cursor: loading ? "not-allowed" : "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-              opacity: loading ? 0.8 : 1,
-              transition: "background 150ms",
-              width: "100%",
-            }}
-            onMouseEnter={(e) => { if (!loading) e.currentTarget.style.background = "#CC0000"; }}
-            onMouseLeave={(e) => { if (!loading) e.currentTarget.style.background = "#FF0000"; }}
+            className="w-full h-12 mt-1 bg-[#E00000] hover:bg-[#CC0000] disabled:opacity-60 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-xs active:scale-[0.99]"
           >
             {loading ? (
               <>
-                <span
-                  style={{
-                    width: 16, height: 16, border: "2.5px solid rgba(255,255,255,0.35)",
-                    borderTopColor: "#FFFFFF", borderRadius: "50%",
-                    animation: "cg39-auth-spin 0.7s linear infinite", flexShrink: 0,
-                  }}
-                />
-                Signing In…
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>Signing In…</span>
               </>
             ) : (
               <>
-                <LogIn weight="bold" style={{ width: 16, height: 16 }} />
-                Sign In
+                <LogIn weight="bold" className="w-4 h-4 shrink-0" />
+                <span>Sign In</span>
               </>
             )}
           </button>
 
-          {/* Divider */}
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div style={{ flex: 1, height: 1, background: "#EEEEEE" }} />
-            <span style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.1em", color: "#CCCCCC" }}>or</span>
-            <div style={{ flex: 1, height: 1, background: "#EEEEEE" }} />
-          </div>
-
-          {/* Google */}
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            style={{
-              height: 52,
-              background: "#FFFFFF",
-              border: "1px solid #E5E5E5",
-              borderRadius: 12,
-              fontSize: 13,
-              fontWeight: 700,
-              color: "#333333",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 10,
-              transition: "background 150ms, border-color 150ms",
-              width: "100%",
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = "#F7F7F7"; e.currentTarget.style.borderColor = "#CCCCCC"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; e.currentTarget.style.borderColor = "#E5E5E5"; }}
-          >
-            <img
-              loading="lazy"
-              src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
-              alt="Google"
-              style={{ width: 18, height: 18 }}
-            />
-            Continue with Google
-          </button>
+          {/* Google sign-in temporarily disabled */}
 
         </form>
-      </div>
+      </AuthCard>
 
       {/* Below-card link */}
-      <p style={{ fontSize: 12, color: "#888888", marginTop: 20, textAlign: "center" }}>
-        Don't have an account?{" "}
+      <p className="text-xs text-[#666666] mt-5 text-center select-none">
+        Don&apos;t have an account?{" "}
         <Link
           to="/signup"
-          style={{ color: "#FF0000", fontWeight: 800, textDecoration: "none", textTransform: "uppercase", fontSize: 11, letterSpacing: "0.06em" }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = "#CC0000")}
-          onMouseLeave={(e) => (e.currentTarget.style.color = "#FF0000")}
+          className="text-[#E00000] hover:text-[#B50000] font-extrabold uppercase tracking-wider transition"
         >
           Create Account
         </Link>
       </p>
-
-      {/* Spinner keyframe */}
-      <style>{`
-        @keyframes cg39-auth-spin {
-          from { transform: rotate(0deg); }
-          to   { transform: rotate(360deg); }
-        }
-      `}</style>
     </AuthLayout>
   );
 };

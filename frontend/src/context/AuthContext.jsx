@@ -4,10 +4,43 @@ useContext,
 useEffect,
 useState,
 useMemo,
+useCallback,
 } from "react";
 import { supabase } from "../lib/supabase";
+import { clearCg39SessionStorage } from "../utils/apiCache";
+import { StoreLoader } from "../components/StoreLoader";
 
 const AuthContext = createContext(null);
+
+const extractUrlAuthError = () => {
+  if (typeof window === "undefined") return null;
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, "") : "";
+    const hashParams = new URLSearchParams(hashRaw);
+
+    const errDesc =
+      searchParams.get("error_description") ||
+      hashParams.get("error_description") ||
+      searchParams.get("error") ||
+      hashParams.get("error");
+
+    if (!errDesc) return null;
+
+    // Clean OAuth error query/hash parameters from the URL
+    const cleanUrl = new URL(window.location.href);
+    ["error", "error_code", "error_description"].forEach((k) => {
+      cleanUrl.searchParams.delete(k);
+    });
+    if (hashParams.get("error") || hashParams.get("error_description")) {
+      cleanUrl.hash = "";
+    }
+    window.history.replaceState(window.history.state, "", cleanUrl.toString());
+    return decodeURIComponent(errDesc.replace(/\+/g, " "));
+  } catch {
+    return null;
+  }
+};
 
 export const AuthProvider = ({ children }) => {
 const [user, setUser] = useState(null);
@@ -15,27 +48,55 @@ const [session, setSession] = useState(null);
 const [accessToken, setAccessToken] = useState(null);
 const [loading, setLoading] = useState(true);
 const [logoutLoading, setLogoutLoading] = useState(false);
+const [authError, setAuthError] = useState(null);
 
 // ================= INITIAL SESSION =================
 
 useEffect(() => {
 let mounted = true;
 
+const urlErr = extractUrlAuthError();
+if (urlErr && mounted) {
+  setAuthError(urlErr);
+}
+
 const initializeAuth = async () => {  
-  const { data, error } = await supabase.auth.getSession();  
+  try {
+    // Wait for Supabase to finish PKCE / URL session detection before reading session
+    const url = typeof window !== "undefined" ? new URL(window.location.href) : null;
+    const authCode = url ? url.searchParams.get("code") : null;
 
-  if (error) {  
-    console.error("Session fetch error:", error.message);  
-  }  
+    let { data, error } = await supabase.auth.getSession();
 
-  if (mounted) {  
-    const currentSession = data?.session ?? null;  
+    // Fallback: if ?code= is present and initialize didn't exchange it yet, exchange explicitly
+    if (authCode && !data?.session) {
+      const exchangeRes = await supabase.auth.exchangeCodeForSession(authCode);
+      if (exchangeRes.error) {
+        error = exchangeRes.error;
+      } else if (exchangeRes.data?.session) {
+        data = { session: exchangeRes.data.session };
+        url.searchParams.delete("code");
+        window.history.replaceState(window.history.state, "", url.toString());
+      }
+    }
 
-    setSession(currentSession);  
-    setUser(currentSession?.user ?? null);  
-    setAccessToken(currentSession?.access_token ?? null);  
-    setLoading(false);  
-  }  
+    if (error) {  
+      console.error("Session fetch error:", error.message);
+      if (mounted && !urlErr) setAuthError(error.message);
+    }  
+
+    if (mounted) {  
+      const currentSession = data?.session ?? null;  
+
+      setSession(currentSession);  
+      setUser(currentSession?.user ?? null);  
+      setAccessToken(currentSession?.access_token ?? null);  
+      setLoading(false);  
+    }  
+  } catch (err) {
+    console.error("Auth initialization failed:", err);
+    if (mounted) setLoading(false);
+  }
 };  
 
 initializeAuth();  
@@ -44,10 +105,15 @@ initializeAuth();
 
 const {  
   data: { subscription },  
-} = supabase.auth.onAuthStateChange((_event, newSession) => {  
+} = supabase.auth.onAuthStateChange((event, newSession) => {  
+  if (!mounted) return;
   setSession(newSession);  
   setUser(newSession?.user ?? null);  
   setAccessToken(newSession?.access_token ?? null);  
+  if (event === "SIGNED_IN") {
+    setAuthError(null);
+    setLoading(false);
+  }
 });  
 
 return () => {  
@@ -96,14 +162,24 @@ return data;
 };
 
 const loginWithGoogle = async () => {
+  setAuthError(null);
+  const redirectTarget = `${window.location.origin}/login`;
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: {
-      redirectTo: window.location.origin
+      redirectTo: redirectTarget,
+      queryParams: {
+        access_type: "offline",
+        prompt: "select_account",
+      },
     },
   });
 
   if (error) throw error;
+
+  if (data?.url) {
+    window.location.assign(data.url);
+  }
 
   return data;
 };
@@ -121,8 +197,8 @@ const logout = async () => {
     setSession(null);
     setAccessToken(null);
     
-    // Clear all temporary checkout/cart state variables on logout
-    sessionStorage.clear();
+    // Clear only CG39 checkout/cart state variables on logout
+    clearCg39SessionStorage();
 
   } catch (error) {
     console.error("Logout error:", error.message);
@@ -131,6 +207,8 @@ const logout = async () => {
     setLogoutLoading(false);
   }
 };
+
+const clearAuthError = useCallback(() => setAuthError(null), []);
 
 // ================= CONTEXT VALUE =================
 
@@ -141,17 +219,19 @@ const value = useMemo(
     accessToken,
     loading,
     logoutLoading,
+    authError,
+    clearAuthError,
     signup,
     login,
     loginWithGoogle,
     logout,
   }),
-  [user, session, accessToken, loading, logoutLoading]
+  [user, session, accessToken, loading, logoutLoading, authError, clearAuthError]
 );
 
 return (
 <AuthContext.Provider value={value}>
-{!loading && children}
+{loading ? <StoreLoader label="Signing In" /> : children}
 </AuthContext.Provider>
 );
 };

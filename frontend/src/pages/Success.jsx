@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
@@ -8,19 +8,17 @@ import {
   Clock as Clock3,
   Copy,
   Check,
-  CaretRight as ChevronRight,
   ShoppingBag,
   CreditCard,
   ShieldCheck,
   Package as PackageCheck,
   Key as KeyRound,
-  ChatCircle as MessageCircle,
   ArrowRight,
-  Lock as LockKeyhole,
 } from "@phosphor-icons/react";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FaWhatsapp } from "react-icons/fa";
 import { getWhatsAppOrderUrl } from "../utils/whatsapp";
+import { openInNewTab } from "../utils/apiCache";
 
 const API = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
 
@@ -198,6 +196,8 @@ const Success = () => {
                   <img
                     src={item.games.image_url}
                     alt={item.games.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-12 h-16 object-cover rounded-lg shrink-0"
                   />
                 )}
@@ -317,7 +317,7 @@ const Success = () => {
           </div>
           <button
             onClick={() => {
-              window.open(getWhatsAppOrderUrl(order), "_blank");
+              openInNewTab(getWhatsAppOrderUrl(order));
             }}
             className="flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition shrink-0 min-h-[44px]"
             aria-label="Chat with support on WhatsApp"

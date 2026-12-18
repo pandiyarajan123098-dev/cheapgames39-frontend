@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
@@ -10,6 +10,7 @@ import {
   Check,
   MagnifyingGlass as Search,
   User,
+  UserPlus,
   List as Menu,
   X,
   SignOut as LogOut,
@@ -17,29 +18,21 @@ import {
   ArrowRight,
   Shield,
   SquaresFour as LayoutDashboard,
-  Gift,
   Percent as BadgePercent,
-  GameController as Gamepad2,
   Sword as Swords,
   Compass,
   Car,
   Ghost as Skull,
   Tag,
-  Headset as Headphones,
   House as Home,
   CaretDown as ChevronDown,
   Question as HelpCircle,
-  Monitor,
   MapTrifold as Map,
   Ghost,
   Sword as Dumbbell,
   Envelope as Mail,
   Tag as Tags,
-  LockSimple,
-  Desktop,
-  UserCircle,
   PuzzlePiece,
-  Wallet,
   Package,
   Brain,
   Cpu,
@@ -70,8 +63,10 @@ import {
   ShieldCheck
 } from "@phosphor-icons/react";
 import { FaWhatsapp } from "react-icons/fa";
+import { GameIcon as Gamepad2 } from "./PlatformBadge";
 import { PlatformIcon } from "./PlatformIcon";
 import axios from "axios";
+import { cachedGet } from "../utils/apiCache";
 
 export const Header = () => {
   const { user, logout, logoutLoading } = useAuth();
@@ -140,27 +135,23 @@ export const Header = () => {
   // Search states
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
-  const [allGames, setAllGames] = useState([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
-  const [openAccordion, setOpenAccordion] = useState(null);
-  const [steamExpanded, setSteamExpanded] = useState(true);
   const [categories, setCategories] = useState([]);
   const searchRef = useRef(null);
   const searchInputRef = useRef(null);
-  const mobileSearchInputRef = useRef(null);
 
-  // Fetch categories dynamically on mount
+  // Fetch categories dynamically on mount (shared deduplicated cache)
   useEffect(() => {
-    const loadCategories = async () => {
-      try {
-        const res = await axios.get(`${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/categories`);
-        setCategories(res.data || []);
-      } catch (err) {
+    let active = true;
+    cachedGet(`${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api/categories`)
+      .then((data) => {
+        if (active) setCategories(data || []);
+      })
+      .catch((err) => {
         console.error("Header categories loading error:", err);
-      }
-    };
-    loadCategories();
+      });
+    return () => { active = false; };
   }, []);
 
   // Scroll Lock & Escape listener for mobile menu drawer
@@ -268,11 +259,6 @@ export const Header = () => {
     }
   };
 
-  const getCategoryPath = (name) => {
-    const match = categories.find(c => c.name.toLowerCase() === name.toLowerCase());
-    return match ? `/games?category=${match.id}` : "/games";
-  };
-
   const isItemActive = (path) => {
     if (path === "/") {
       return location.pathname === "/";
@@ -293,28 +279,13 @@ export const Header = () => {
     return location.pathname === path;
   };
 
-  useEffect(() => {
-    const isPlatformActive = categories.some(cat => isItemActive(`/games?category=${cat.id}`));
-    const isSteamActive = isItemActive("/games");
-    if (isPlatformActive || isSteamActive) {
-      setOpenAccordion("platforms");
-    } else if (
-      isItemActive("/offers") ||
-      isItemActive("/games?maxPrice=49") ||
-      isItemActive("/games?maxPrice=99") ||
-      isItemActive("/games?maxPrice=199") ||
-      isItemActive("/games?minSteamPrice=1500")
-    ) {
-      setOpenAccordion("deals");
-    } else if (
-      isItemActive("/dashboard") ||
-      isItemActive("/wishlist") ||
-      isItemActive("/cart")
-    ) {
-      setOpenAccordion("account");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname, location.search, categories]);
+  const DEALS_ITEMS = [
+    { label: "Today's Deals", path: "/offers", icon: BadgePercent },
+    { label: "Under ₹49", path: "/games?maxPrice=49", icon: Flame },
+    { label: "Under ₹99", path: "/games?maxPrice=99", icon: Sparkle },
+    { label: "Under ₹199", path: "/games?maxPrice=199", icon: Tags },
+    { label: "Premium Deals", path: "/games?minSteamPrice=1500", icon: Crown },
+  ];
 
   // Map category names to appropriate Phosphor icons
   const categoryIconMap = {
@@ -377,74 +348,35 @@ export const Header = () => {
     return Gamepad2;
   };
 
-  const renderMenuItem = ({ label, path, icon: Icon, isSubmenu = false, onClick }) => {
-    const itemHeight = isSubmenu ? "h-10" : "h-11";
-    const textSize = isSubmenu ? "text-[13px]" : "text-sm";
-    const iconSize = isSubmenu ? "w-4 h-4" : "w-[18px] h-[18px]";
-    const paddingLeft = isSubmenu ? "pl-8" : "px-4";
-    const bgClass = "bg-transparent hover:bg-[#F8F8F8]";
-    const textClass = "text-[#555555] hover:text-[#222222] font-medium";
-    
-    // Check if it is a WhatsApp link to keep proper green color/icon or neutral
-    const iconColor = "text-[#666666]";
-
-    const content = (
-      <div className="flex items-center gap-3.5 min-w-0">
-        <div className="w-5 h-5 flex items-center justify-center shrink-0">
-          {Icon && <Icon className={`${iconSize} ${iconColor} stroke-[1.8] transition-colors shrink-0`} />}
-        </div>
-        <span className={`${textSize} truncate`}>{label}</span>
-      </div>
-    );
-
-    if (path.startsWith("http")) {
-      return (
-        <a
-          href={path}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`${itemHeight} flex items-center justify-between pr-4 rounded-lg ${paddingLeft} ${bgClass} ${textClass} transition-all duration-150 select-none cursor-pointer`}
-        >
-          {content}
-          <ChevronRight className="w-3.5 h-3.5 stroke-[1.8] text-[#999999] shrink-0" />
-        </a>
-      );
-    }
-
+  const renderMenuItem = ({ label, path, icon: Icon, onClick }) => {
+    const active = path !== "#logout" && !path.startsWith("http") && isItemActive(path);
     return (
       <Link
         to={path}
-        onClick={() => {
+        onClick={(e) => {
+          if (path === "#logout") e.preventDefault();
           setMobileMenuOpen(false);
           if (onClick) onClick();
         }}
-        className={`${itemHeight} flex items-center justify-between pr-4 rounded-lg ${paddingLeft} ${bgClass} ${textClass} transition-all duration-150 select-none`}
-      >
-        {content}
-        <ChevronRight className="w-3.5 h-3.5 stroke-[1.8] text-[#999999] shrink-0" />
-      </Link>
-    );
-  };
-
-  const renderAccordionHeader = ({ label, icon: Icon, id }) => {
-    const isOpen = openAccordion === id;
-    const itemHeight = "h-11";
-    const paddingLeft = "px-4";
-    const textClass = "text-[#555555] hover:text-[#222222] font-medium";
-
-    return (
-      <button
-        onClick={() => setOpenAccordion(isOpen ? null : id)}
-        className={`${itemHeight} w-full flex items-center justify-between pr-4 rounded-lg ${paddingLeft} ${textClass} hover:bg-[#F8F8F8] transition-all duration-150 select-none text-left`}
+        className={`h-12 flex items-center justify-between px-4 transition-colors duration-150 select-none ${
+          active
+            ? "bg-[#F3F3F3] text-[#111111] font-bold"
+            : "bg-white text-[#222222] hover:bg-[#FAFAFA] font-medium"
+        }`}
       >
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-5 h-5 flex items-center justify-center shrink-0">
-            {Icon && <Icon className="w-[18px] h-[18px] text-[#666666] stroke-[1.8] shrink-0" />}
+            {Icon && (
+              <Icon
+                className={`w-[18px] h-[18px] shrink-0 ${active ? "text-[#111111]" : "text-[#666666]"}`}
+                weight="regular"
+              />
+            )}
           </div>
-          <span className="text-sm truncate">{label}</span>
+          <span className="text-[14px] truncate">{label}</span>
         </div>
-        <ChevronDown className={`w-3.5 h-3.5 stroke-[1.8] text-[#999999] transition-transform duration-200 shrink-0 ${isOpen ? "rotate-180" : ""}`} />
-      </button>
+        <ChevronRight className={`w-4 h-4 shrink-0 ${active ? "text-[#111111]" : "text-[#B4B4B4]"}`} />
+      </Link>
     );
   };
 
@@ -504,6 +436,7 @@ export const Header = () => {
 
   const renderPlatformsSection = () => {
     const platforms = [
+      "Steam",
       "Epic Games",
       "PlayStation",
       "Xbox",
@@ -515,72 +448,28 @@ export const Header = () => {
       "GOG",
     ];
 
-    const isAllSteamActive = location.pathname === "/games" && new URLSearchParams(location.search).get("platform") === "Steam";
-
     return (
-      <div className="flex flex-col gap-0.5">
-        {/* 1. STEAM (UNLOCKED / EXPANDABLE) */}
-        <div>
-          <button
-            type="button"
-            onClick={() => setSteamExpanded(!steamExpanded)}
-            className="h-11 w-full flex items-center justify-between px-4 rounded-lg text-[#555555] hover:text-[#222222] hover:bg-[#F8F8F8] font-semibold transition-all duration-150 select-none text-left mx-1 my-0.5"
-            aria-expanded={steamExpanded}
-            aria-label="Steam platform menu"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                <PlatformIcon platform="Steam" size={18} className="text-[#666666]" />
-              </div>
-              <span className="text-sm truncate">Steam</span>
-            </div>
-            <ChevronDown className={`w-3.5 h-3.5 stroke-[1.8] text-[#999999] transition-transform duration-200 shrink-0 ${steamExpanded ? "rotate-180" : ""}`} />
-          </button>
-
-          {/* Steam Submenu with vertical guide line */}
-          <div className={`overflow-hidden transition-all duration-200 ease-in-out ${steamExpanded ? "max-h-[100px] opacity-100 mt-0.5 mb-1.5" : "max-h-0 opacity-0"}`}>
-            <div className="flex flex-col gap-0.5 ml-6 pl-2.5 border-l border-[#E5E5E5] py-0.5">
-              <Link
-                to="/games?platform=Steam"
-                onClick={() => setMobileMenuOpen(false)}
-                className={`h-9 flex items-center justify-between pr-3 rounded-md px-2.5 transition-colors duration-150 select-none text-xs ${
-                  isAllSteamActive
-                    ? "text-[#111111] font-semibold bg-[#F0F0F0]"
-                    : "text-[#555555] hover:text-[#111111] hover:bg-[#F8F8F8] font-medium"
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <PlatformIcon platform="Steam" size={14} className={`shrink-0 ${isAllSteamActive ? "text-[#333333]" : "text-[#777777]"}`} />
-                  <span className="truncate">All Steam Products</span>
-                </div>
-                <ChevronRight className={`w-3.5 h-3.5 text-[#999999] shrink-0 transition-opacity ${isAllSteamActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`} />
-              </Link>
-            </div>
-          </div>
-        </div>
-
-        {/* 2. OTHER PLATFORMS */}
-        {platforms.map((platformName, idx) => {
+      <div className="bg-white rounded-2xl border border-[#EAEAEA] p-2 grid grid-cols-2 gap-1">
+        {platforms.map((platformName) => {
           const path = `/games?platform=${encodeURIComponent(platformName)}`;
           const active = isItemActive(path);
           return (
             <Link
-              key={idx}
+              key={platformName}
               to={path}
               onClick={() => setMobileMenuOpen(false)}
-              className={`h-11 flex items-center justify-between px-4 rounded-lg transition-all duration-150 select-none mx-1 my-0.5 ${
-                active 
-                  ? "bg-[#F8F8F8] text-[#222222] font-semibold" 
-                  : "text-[#555555] hover:text-[#222222] hover:bg-[#F8F8F8] font-medium"
+              className={`h-11 flex items-center gap-2.5 px-3 rounded-xl transition-colors duration-150 select-none ${
+                active
+                  ? "bg-[#F2F2F2] text-[#111111] font-bold"
+                  : "text-[#333333] hover:bg-[#F8F8F8] font-medium"
               }`}
             >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                  <PlatformIcon platform={platformName} size={18} className={active ? "text-[#B50000]" : "text-[#666666]"} />
-                </div>
-                <span className="text-sm truncate">{platformName}</span>
-              </div>
-              <ChevronRight className="w-3.5 h-3.5 stroke-[1.8] text-[#999999] shrink-0" />
+              <PlatformIcon
+                platform={platformName}
+                size={18}
+                className={active ? "text-[#111111]" : "text-[#555555]"}
+              />
+              <span className="text-[13px] truncate">{platformName}</span>
             </Link>
           );
         })}
@@ -588,41 +477,29 @@ export const Header = () => {
     );
   };
 
-  const renderDealsSubmenu = () => {
-    return (
-      <div className={`overflow-hidden transition-all duration-200 ease-in-out ${openAccordion === "deals" ? "max-h-[300px] opacity-100 mt-1" : "max-h-0 opacity-0"}`}>
-        <div className="flex flex-col gap-0.5 ml-4 border-l border-[#E5E5E5]/70 py-1">
-          {[
-            { label: "Today's Deals", path: "/offers", icon: BadgePercent },
-            { label: "Under ₹49", path: "/games?maxPrice=49", icon: Tag },
-            { label: "Under ₹99", path: "/games?maxPrice=99", icon: Tag },
-            { label: "Under ₹199", path: "/games?maxPrice=199", icon: Tag },
-            { label: "Premium Deals", path: "/games?minSteamPrice=1500", icon: Tags }
-          ].map((item, idx) => 
-            renderMenuItem({
-              key: idx,
-              label: item.label,
-              path: item.path,
-              icon: item.icon,
-              isSubmenu: true
-            })
-          )}
-        </div>
-      </div>
-    );
-  };
+  const renderDealsSubmenu = () => (
+    <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden">
+      {renderMenuItem({ label: "Today's Deals", path: "/offers", icon: BadgePercent })}
+    </div>
+  );
 
   const renderAccountSection = () => {
-    const isAdmin = user?.email === "pandiyarajan007123@gmail.com" || user?.role === "admin";
+    const isAdmin = user?.email?.toLowerCase() === "pandiyarajan007123@gmail.com" || user?.user_metadata?.role === "admin";
     return (
-      <div className="flex flex-col gap-0.5">
+      <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden divide-y divide-[#F2F2F2]">
         {user ? (
           <>
+            <div className="px-4 py-3 bg-[#FAFAFA]">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#888888] m-0">Signed in as</p>
+              <p className="text-xs font-bold text-[#111111] truncate mt-0.5 m-0">
+                {user.user_metadata?.full_name || user.email}
+              </p>
+            </div>
             {renderMenuItem({ label: "My Account", path: "/dashboard", icon: User })}
             {isAdmin && renderMenuItem({ label: "Admin Panel", path: "/admin", icon: LayoutDashboard })}
-            {renderMenuItem({ 
-              label: "Log Out", 
-              path: "#logout", 
+            {renderMenuItem({
+              label: "Log Out",
+              path: "#logout",
               icon: LogOut,
               onClick: async () => {
                 await handleLogout();
@@ -631,8 +508,8 @@ export const Header = () => {
           </>
         ) : (
           <>
-            {renderMenuItem({ label: "Login", path: "/login", icon: User })}
-            {renderMenuItem({ label: "Sign Up", path: "/signup", icon: User })}
+            {renderMenuItem({ label: "Sign In", path: "/login", icon: User })}
+            {renderMenuItem({ label: "Create Account", path: "/signup", icon: UserPlus })}
           </>
         )}
       </div>
@@ -646,13 +523,10 @@ export const Header = () => {
           
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2.5 shrink-0" aria-label="CG39 Home">
-            <img loading="lazy" src={logo} alt="CG39 Logo" className="w-8 h-8 md:w-9 md:h-9 object-contain" />
+            <img loading="lazy" decoding="async" src={logo} alt="CG39 Logo" className="w-8 h-8 md:w-9 md:h-9 object-contain" />
             <div className="flex flex-col leading-none">
               <span className="text-lg md:text-xl font-bold tracking-tight text-[#111111] uppercase">
                 CG<span className="text-[#E00000]">39</span>
-              </span>
-              <span className="text-[8px] text-[#999999] font-bold uppercase tracking-[1.5px] mt-0.5">
-                GAME STORE
               </span>
             </div>
           </Link>
@@ -727,13 +601,7 @@ export const Header = () => {
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-180 ${active ? "text-[#B50000]" : "text-[#999999]"}`} />
                   </button>
                   <div className="absolute left-0 top-full w-48 bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] py-1.5 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform translate-y-2 group-hover:translate-y-0">
-                    {[
-                      { label: "Today's Deals", path: "/offers", icon: Tag },
-                      { label: "Under ₹49", path: "/games?maxPrice=49", icon: Tag },
-                      { label: "Under ₹99", path: "/games?maxPrice=99", icon: Tag },
-                      { label: "Under ₹199", path: "/games?maxPrice=199", icon: Tag },
-                      { label: "Premium Deals", path: "/games?minSteamPrice=1500", icon: Tag }
-                    ].map((item, idx) => 
+                    {DEALS_ITEMS.map((item, idx) =>
                       renderDropdownItem({
                         key: idx,
                         label: item.label,
@@ -758,14 +626,14 @@ export const Header = () => {
 
             {/* SUPPORT Dropdown */}
             {(() => {
-              const active = ["/contact", "/faq"].some(p => isItemActive(p));
+              const active = ["/contact", "/faq", "/feedback"].some(p => isItemActive(p));
               return (
                 <div className="relative group py-4 h-full flex items-center">
                   <button className={`flex items-center gap-1.5 hover:text-[#B50000] transition h-full ${active ? "text-[#222222] font-semibold" : ""}`}>
                     <span>Support</span>
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-180 ${active ? "text-[#B50000]" : "text-[#999999]"}`} />
                   </button>
-                  <div className="absolute left-0 top-full w-52 bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] py-1.5 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform translate-y-2 group-hover:translate-y-0">
+                  <div className="absolute left-0 top-full w-56 bg-white border border-[#E5E5E5] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)] py-1.5 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform translate-y-2 group-hover:translate-y-0">
                     {renderDropdownItem({
                       label: "WhatsApp Support",
                       path: "https://wa.me/916379490178",
@@ -775,6 +643,11 @@ export const Header = () => {
                       label: "Contact Us",
                       path: "/contact",
                       icon: Mail
+                    })}
+                    {renderDropdownItem({
+                      label: "Feedback & Suggestions",
+                      path: "/feedback",
+                      icon: Star
                     })}
                     {renderDropdownItem({
                       label: "FAQ",
@@ -856,6 +729,7 @@ export const Header = () => {
                             src={game.image_url}
                             alt={game.title}
                             loading="lazy"
+                            decoding="async"
                             className="w-11 h-11 object-cover rounded-lg bg-black/5 shrink-0"
                           />
                           <div className="flex-grow min-w-0">
@@ -903,8 +777,8 @@ export const Header = () => {
 
           {/* Right Header Navigation Icons */}
           <div className="flex items-center gap-1 shrink-0">
-            {/* Account Icon Dropdown */}
-            <div className="relative" ref={dropdownRef}>
+            {/* Account Icon Dropdown (desktop only; mobile uses bottom nav) */}
+            <div className="relative hidden lg:block" ref={dropdownRef}>
               <button
                 onClick={() => setUserMenuOpen(!userMenuOpen)}
                 className="p-3 md:p-2 text-[#555555] hover:text-[#111111] transition active:scale-95"
@@ -932,7 +806,7 @@ export const Header = () => {
                         My Account
                       </Link>
 
-                      {(user?.email === "pandiyarajan007123@gmail.com" || user?.role === "admin") && (
+                      {(user?.email?.toLowerCase() === "pandiyarajan007123@gmail.com" || user?.user_metadata?.role === "admin") && (
                         <Link
                           to="/admin"
                           className="flex items-center gap-3 px-4 py-2 text-xs text-[#E00000] hover:text-[#E00000] hover:bg-[#F5F5F5] font-semibold transition rounded-lg mx-1 w-[calc(100%-8px)]"
@@ -986,8 +860,8 @@ export const Header = () => {
               )}
             </div>
 
-            {/* Wishlist */}
-            <Link to="/wishlist" aria-label="Wishlist" className="relative p-2.5 text-[#555555] hover:text-[#111111] transition active:scale-95 min-w-[44px] min-h-[44px] flex items-center justify-center">
+            {/* Wishlist (desktop only; mobile uses bottom nav) */}
+            <Link to="/wishlist" aria-label="Wishlist" className="hidden lg:flex relative p-2.5 text-[#555555] hover:text-[#111111] transition active:scale-95 min-w-[44px] min-h-[44px] items-center justify-center">
               <Heart className="w-5 h-5" />
               {wishlistCount > 0 && (
                 <span className="absolute top-1.5 right-1.5 bg-[#E00000] text-white text-[8px] rounded-full w-[14px] h-[14px] flex items-center justify-center font-bold leading-none">
@@ -996,12 +870,12 @@ export const Header = () => {
               )}
             </Link>
 
-            {/* Cart */}
+            {/* Cart (desktop only; mobile uses bottom nav) */}
             <Link
               to="/cart"
               id="header-cart-icon"
               aria-label="Shopping cart"
-              className={`relative p-2.5 text-[#555555] hover:text-[#111111] transition min-w-[44px] min-h-[44px] flex items-center justify-center header-cart-btn ${
+              className={`hidden lg:flex relative p-2.5 text-[#555555] hover:text-[#111111] transition min-w-[44px] min-h-[44px] items-center justify-center header-cart-btn ${
                 isCartPulsing ? "scale-125 text-[#E00000] duration-300 header-cart-pulse" : "active:scale-95 duration-150"
               }`}
             >
@@ -1030,166 +904,132 @@ export const Header = () => {
         </div>
       </header>
 
-      {/* MOBILE FULL-SCREEN NAVIGATION DRAWER */}
+      {/* MOBILE FULL-SCREEN NAVIGATION MENU */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          {/* Backdrop */}
-          <div 
-            className="absolute inset-0 bg-black/35 transition-opacity duration-300"
-            onClick={() => setMobileMenuOpen(false)}
-          />
+        <div className="fixed inset-0 z-50 bg-[#F8F8F8] flex flex-col font-sans select-none text-[#111111] lg:hidden">
+          {/* TOP BAR */}
+          <div className="bg-white flex items-center justify-between px-5 py-3.5 border-b border-[#EAEAEA] shrink-0">
+            <span className="text-sm font-extrabold uppercase tracking-[0.12em] text-[#111111]">
+              Menu
+            </span>
+            <button
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-9 h-9 rounded-full bg-[#F3F3F3] hover:bg-[#E7E7E7] text-[#111111] flex items-center justify-center transition"
+              aria-label="Close menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-          {/* Drawer Panel */}
-          <div className="relative z-10 w-[85vw] max-w-[320px] h-[100dvh] bg-white border-r border-[#E5E5E5] shadow-xl flex flex-col justify-between font-sans select-none text-[#222222]">
-            
-            {/* STICKY HEADER */}
-            <div className="bg-white flex items-center justify-between px-6 py-4 border-b border-[#E5E5E5] shrink-0">
-              <Link to="/" className="flex items-center gap-2" onClick={() => setMobileMenuOpen(false)}>
-                <img loading="lazy" src={logo} alt="CG39" className="w-8 h-8 object-contain" />
-                <span className="text-sm font-extrabold text-[#222222] uppercase tracking-tight">
-                  CG<span className="text-[#B50000]">39</span> <span className="text-[9px] text-[#999999] font-black uppercase tracking-wider ml-1">GAME STORE</span>
-                </span>
-              </Link>
-              <button 
-                onClick={() => setMobileMenuOpen(false)}
-                className="text-[#666666] hover:text-[#222222] p-1.5"
-                aria-label="Close menu"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Scrollable portion */}
-            <div className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-4 flex flex-col gap-0.5">
-
-              {/* SEARCH INPUT BAR */}
-              <div className="px-4 mb-4">
-                <form onSubmit={(e) => { handleSearchSubmit(e); setMobileMenuOpen(false); }} className="relative">
-                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#999999] pointer-events-none" />
-                  <input
-                    ref={mobileSearchInputRef}
-                    type="text"
-                    placeholder="Search games..."
-                    value={searchQuery}
-                    aria-label="Search games"
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setSearchFocused(true);
-                    }}
-                    className="cg39-search-input"
-                  />
-                  {searchQuery && (
-                    <button 
-                      type="button"
-                      aria-label="Clear search"
-                      onClick={() => {
-                        setSearchQuery("");
-                        setSearchResults([]);
-                        setSelectedIndex(-1);
-                        mobileSearchInputRef.current?.focus();
-                      }}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-600 transition"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </form>
-                {/* Mobile live results */}
-                {searchQuery && (
-                  <div className="mt-2 bg-white border border-[#E5E5E5] rounded-[14px] overflow-hidden shadow-lg">
-                    {searchResults.length > 0 ? (
-                      <>
-                        {searchResults.slice(0, 5).map((game) => {
-                          const disc = game.steam_price && game.steam_price > game.price
-                            ? Math.round(((game.steam_price - game.price) / game.steam_price) * 100) : 0;
-                          return (
-                            <div
-                              key={game.id}
-                              onClick={() => {
-                                navigate(`/games/${game.id}`);
-                                setSearchQuery("");
-                                setMobileMenuOpen(false);
-                              }}
-                              className="flex items-center gap-3.5 px-4 py-3 cursor-pointer hover:bg-[#F8F8F8] border-b border-[#F0F0F0] last:border-0 transition min-h-[44px]"
-                            >
-                              <img 
-                                src={game.image_url} 
-                                alt={game.title} 
-                                className="w-11 h-11 object-cover rounded-lg bg-black/5 shrink-0" 
-                              />
-                              <div className="flex-grow min-w-0">
-                                <p className="text-[#222222] text-xs font-bold truncate leading-tight">{game.title}</p>
-                                {game.categories?.name && (
-                                  <p className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider mt-0.5">{game.categories.name}</p>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {disc > 0 && <span className="text-[9px] bg-[#E10600] text-white font-extrabold px-1.5 py-0.5 rounded">-{disc}%</span>}
-                                <span className="text-xs font-black text-[#E10600]">₹{game.price?.toLocaleString()}</span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                        <button
-                          onClick={() => {
-                            navigate(`/games?search=${encodeURIComponent(searchQuery)}`);
-                            setMobileMenuOpen(false);
-                          }}
-                          className="w-full flex items-center justify-center gap-1.5 p-3 text-xs text-[#222222] hover:text-[#E10600] font-bold uppercase tracking-wider bg-[#F9FAF9] hover:bg-[#F3F4F3] border-t border-[#E5E5E5] transition cursor-pointer"
-                        >
-                          View all results <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                        </button>
-                      </>
-                    ) : (
-                      <div className="p-5 text-center flex flex-col items-center justify-center gap-1.5 select-none">
-                        <Search className="w-6 h-6 text-zinc-400 mb-0.5" />
-                        <p className="text-xs font-bold text-[#222222]">No games found</p>
-                        <p className="text-[10px] text-zinc-500">Try another game or category</p>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* STORE SECTION */}
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[10px] font-semibold text-zinc-500 tracking-[0.08em] uppercase px-4 mb-1 mt-1 block select-none">Store</span>
+          {/* Scrollable Menu Content */}
+          <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-10 flex flex-col gap-5">
+            {/* STORE SECTION */}
+            <div>
+              <span className="text-[10px] font-extrabold text-[#777777] tracking-[0.12em] uppercase px-1 mb-2 block">
+                Store
+              </span>
+              <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden divide-y divide-[#F2F2F2]">
                 {renderMenuItem({ label: "Home", path: "/", icon: Home })}
-                {renderMenuItem({ label: "PC Game Catalog", path: "/games", icon: Gamepad2 })}
+                {renderMenuItem({ label: "All Games", path: "/games", icon: Gamepad2 })}
               </div>
-
-              {/* PLATFORMS SECTION */}
-              <div className="flex flex-col gap-0.5 mt-4">
-                <span className="text-[10px] font-semibold text-zinc-500 tracking-[0.08em] uppercase px-4 mb-1 block select-none">Platforms</span>
-                {renderPlatformsSection()}
-              </div>
-
-              {/* DEALS & OFFERS */}
-              <div className="flex flex-col gap-0.5 mt-4">
-                <span className="text-[10px] font-semibold text-zinc-500 tracking-[0.08em] uppercase px-4 mb-1 block select-none">Deals & Offers</span>
-                {renderAccordionHeader({ label: "Deals & Offers", icon: Tags, id: "deals" })}
-                {renderDealsSubmenu()}
-              </div>
-
-              {/* ACCOUNT SECTION */}
-              <div className="flex flex-col gap-0.5 mt-5">
-                <span className="text-[10px] font-semibold text-zinc-500 tracking-[0.08em] uppercase px-4 mb-1 block select-none">Account</span>
-                {renderAccountSection()}
-              </div>
-
             </div>
 
-            {/* BOTTOM SUPPORT SECTION */}
-            <div className="px-2 py-4 border-t border-[#E5E5E5] bg-[#FFFFFF] flex flex-col gap-0.5 select-none shrink-0">
-              <span className="text-[10px] font-semibold text-zinc-500 tracking-[0.08em] uppercase px-4 mb-1 block">Support</span>
-              {renderMenuItem({ label: "WhatsApp Support", path: "https://wa.me/916379490178", icon: FaWhatsapp })}
-              {renderMenuItem({ label: "Contact Us", path: "/contact", icon: Mail })}
-              {renderMenuItem({ label: "FAQ", path: "/faq", icon: HelpCircle })}
+            {/* PLATFORMS SECTION */}
+            <div>
+              <span className="text-[10px] font-extrabold text-[#777777] tracking-[0.12em] uppercase px-1 mb-2 block">
+                Platforms
+              </span>
+              {renderPlatformsSection()}
             </div>
 
+            {/* DEALS & OFFERS SECTION */}
+            <div>
+              <span className="text-[10px] font-extrabold text-[#777777] tracking-[0.12em] uppercase px-1 mb-2 block">
+                Deals &amp; Offers
+              </span>
+              {renderDealsSubmenu()}
+            </div>
+
+            {/* ACCOUNT SECTION */}
+            <div>
+              <span className="text-[10px] font-extrabold text-[#777777] tracking-[0.12em] uppercase px-1 mb-2 block">
+                Account
+              </span>
+              {renderAccountSection()}
+            </div>
+
+            {/* SUPPORT SECTION — WHATSAPP ONLY */}
+            <div>
+              <span className="text-[10px] font-extrabold text-[#777777] tracking-[0.12em] uppercase px-1 mb-2 block">
+                Support
+              </span>
+              <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden">
+                <a
+                  href="https://wa.me/916379490178"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="h-12 flex items-center justify-between px-4 bg-white text-[#222222] hover:bg-[#FAFAFA] font-medium transition-colors duration-150 select-none"
+                  style={{ textDecoration: "none" }}
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-5 h-5 flex items-center justify-center shrink-0">
+                      <FaWhatsapp className="w-[18px] h-[18px] shrink-0" style={{ color: "#16A34A" }} />
+                    </div>
+                    <span className="text-[14px] truncate">WhatsApp Support</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#B4B4B4] shrink-0" />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       )}
+
+      {/* MOBILE BOTTOM NAVIGATION BAR */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E5E5] h-16 px-2 pb-[env(safe-area-inset-bottom,0px)] grid grid-cols-5 items-center select-none shadow-[0_-4px_16px_rgba(0,0,0,0.05)]"
+      >
+        {[
+          { label: "Home", path: "/", icon: Home },
+          { label: "Games", path: "/games", icon: Gamepad2 },
+          { label: "Wishlist", path: "/wishlist", icon: Heart, badge: wishlistCount },
+          { label: "Cart", path: "/cart", icon: ShoppingCart, badge: cartCount },
+          { label: "User", path: user ? "/dashboard" : "/login", icon: User },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = tab.path === "/"
+            ? location.pathname === "/"
+            : tab.path === "/games"
+            ? location.pathname === "/games" || location.pathname.startsWith("/game")
+            : location.pathname.startsWith(tab.path);
+          return (
+            <Link
+              key={tab.path}
+              to={tab.path}
+              className={`relative flex flex-col items-center justify-center gap-1 h-full transition-colors ${
+                active ? "text-[#E10600]" : "text-[#666666] hover:text-[#111111]"
+              }`}
+            >
+              {active && (
+                <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-b-full bg-[#E10600]" />
+              )}
+              <div className="relative">
+                <Icon className="w-5 h-5" weight="regular" />
+                {tab.badge > 0 && (
+                  <span className="absolute -top-1.5 -right-2 bg-[#E10600] text-white text-[9px] rounded-full min-w-[16px] h-[16px] px-1 flex items-center justify-center font-extrabold leading-none">
+                    {tab.badge > 9 ? "9+" : tab.badge}
+                  </span>
+                )}
+              </div>
+              <span className={`text-[10px] leading-none ${active ? "font-extrabold" : "font-semibold"}`}>
+                {tab.label}
+              </span>
+            </Link>
+          );
+        })}
+      </nav>
     </>
   );
 };

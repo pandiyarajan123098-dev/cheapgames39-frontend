@@ -4,6 +4,7 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useMemo,
 } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
@@ -24,7 +25,26 @@ export const CartProvider = ({ children }) => {
       if (gameIds && gameIds.length === 0) return {};
       let query = supabase
         .from("games")
-        .select("id, title, price, steam_price, image_url");
+        .select(`
+          id,
+          title,
+          price,
+          steam_price,
+          image_url,
+          platform,
+          platform_id,
+          platforms (
+            id,
+            name,
+            slug,
+            logo_url,
+            account_type_label
+          ),
+          category_id,
+          categories (
+            name
+          )
+        `);
       
       if (gameIds && gameIds.length > 0) {
         query = query.in("id", gameIds);
@@ -561,23 +581,27 @@ export const CartProvider = ({ children }) => {
 
   const totalSavings = totalSteamValue - subtotal;
 
+  const value = useMemo(
+    () => ({
+      cart,
+      cartCount,
+      loading,
+      subtotal,
+      totalSteamValue,
+      totalSavings,
+      addToCart,
+      updateCartItem,
+      removeFromCart,
+      clearCart,
+      removeItemsByGameIds,
+      refreshCart: fetchCart,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cart, cartCount, loading, subtotal, totalSteamValue, totalSavings, fetchCart]
+  );
+
   return (
-    <CartContext.Provider
-      value={{
-        cart,
-        cartCount,
-        loading,
-        subtotal,
-        totalSteamValue,
-        totalSavings,
-        addToCart,
-        updateCartItem,
-        removeFromCart,
-        clearCart,
-        removeItemsByGameIds,
-        refreshCart: fetchCart,
-      }}
-    >
+    <CartContext.Provider value={value}>
       {children}
     </CartContext.Provider>
   );

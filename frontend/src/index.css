@@ -178,12 +178,18 @@ code {
 
 /* Visible Keyboard Focus States globally for Accessibility */
 a:focus-visible,
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
+button:focus-visible {
   outline: 2px solid #E10600 !important;
-  outline-offset: 3px !important;
+  outline-offset: 2px !important;
+}
+
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  outline: none !important;
 }
 
 /* Force WhatsApp icon svg and path elements to white fill color */

@@ -1,9 +1,7 @@
-import ReactGA from "react-ga4";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "@/index.css";
 import App from "@/App";
-import ReactPixel from "react-facebook-pixel";
 import axios from "axios";
 
 // 1. Configure default request timeout (10 seconds)
@@ -63,12 +61,32 @@ axios.interceptors.response.use(
   }
 );
 
-ReactGA.initialize("G-54GHE1J6FL");
-ReactPixel.init("839517359239880");
-ReactPixel.pageView();
 const root = ReactDOM.createRoot(document.getElementById("root"));
 root.render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,
 );
+
+const initAnalyticsIdle = () => {
+  import("react-ga4")
+    .then(({ default: ReactGA }) => {
+      ReactGA.initialize("G-54GHE1J6FL");
+    })
+    .catch(() => {});
+
+  import("react-facebook-pixel")
+    .then(({ default: ReactPixel }) => {
+      ReactPixel.init("839517359239880");
+      ReactPixel.pageView();
+    })
+    .catch(() => {});
+};
+
+if (typeof window !== "undefined") {
+  if ("requestIdleCallback" in window) {
+    window.requestIdleCallback(initAnalyticsIdle, { timeout: 2500 });
+  } else {
+    window.setTimeout(initAnalyticsIdle, 1500);
+  }
+}

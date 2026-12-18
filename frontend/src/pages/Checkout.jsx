@@ -11,27 +11,21 @@ import {
   ArrowRight, 
   ArrowLeft, 
   CaretRight as ChevronRight, 
+  CaretDown as ChevronDown,
   Lock, 
   Copy, 
   Check, 
-  Phone,
   User,
   Envelope as Mail,
-  ShieldCheck,
-  ChatCircle as MessageCircle,
-  Receipt,
-  CheckCircle as CheckCircle2,
-  CircleNotch as Loader2,
-  Package as PackageSearch,
-  GameController as Gamepad2
+  CircleNotch as Loader2
 } from "@phosphor-icons/react";
 import OrderProcessingLoader from "../components/OrderProcessingLoader";
 import { FaWhatsapp } from "react-icons/fa";
-import { getWhatsAppOrderUrl, WHATSAPP_SUPPORT_NUMBER } from "../utils/whatsapp";
+import { getWhatsAppOrderUrl } from "../utils/whatsapp";
 import { PlatformBadge, getPlatformAccountType } from "../components/PlatformBadge";
+import { clearCg39SessionStorage, openInNewTab } from "../utils/apiCache";
 
 const API_BASE = `${process.env.REACT_APP_BACKEND_URL || "http://localhost:5000"}/api`;
-const WHATSAPP_NUMBER = WHATSAPP_SUPPORT_NUMBER;
 
 // Safe UUID Generator
 const generateUUID = () => {
@@ -59,6 +53,9 @@ const Checkout = () => {
   const [purchasedGameIds, setPurchasedGameIds] = useState([]);
   const [copied, setCopied] = useState(false);
   const [utrError, setUtrError] = useState("");
+  const [mobileSummaryOpen, setMobileSummaryOpen] = useState(false);
+  const [showUtrHelp, setShowUtrHelp] = useState(false);
+  const [orderIdCopied, setOrderIdCopied] = useState(false);
  
   // Store Settings state
   const [storeSettings, setStoreSettings] = useState({
@@ -258,18 +255,6 @@ const Checkout = () => {
       setPurchasedGameIds(gameIds);
       sessionStorage.setItem("cg39_checkout_game_ids", JSON.stringify(gameIds));
 
-      console.log("ORDER CREATION INITIATED", {
-        userId: user?.id,
-        userEmail: user?.email,
-        cartCount: cart.length,
-        itemsToSubmit: items,
-        formData: {
-          billing_name: formData.billing_name,
-          billing_email: formData.billing_email,
-          billing_phone: formData.billing_phone,
-        }
-      });
-
       // Run API call + 5-second minimum delay in parallel
       const [res] = await Promise.all([
         axios.post(
@@ -289,12 +274,6 @@ const Checkout = () => {
       ]);
 
       const createdOrder = res.data;
-      console.log("ORDER CREATION SUCCESSFUL", {
-        orderId: createdOrder.id,
-        total: createdOrder.total_price,
-        status: createdOrder.status,
-        itemCount: createdOrder.order_items?.length
-      });
 
       setOrderId(createdOrder.id);
       setServerOrder(createdOrder);
@@ -344,7 +323,7 @@ const Checkout = () => {
     try {
       setLoading(true);
 
-      const res = await axios.put(
+      await axios.put(
         `${API_BASE}/orders/${orderId}`,
         { transaction_id: normalized },
         {
@@ -381,7 +360,7 @@ const Checkout = () => {
       };
 
       const waUrl = getWhatsAppOrderUrl(orderPayload);
-      window.open(waUrl, "_blank");
+      openInNewTab(waUrl);
     } catch (error) {
       const errResponse = error.response?.data;
       let errMsg = "Unable to submit your payment reference right now. Please try again.";
@@ -441,80 +420,215 @@ const Checkout = () => {
 
   const renderBreadcrumbs = () => {
     return (
-      <nav className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500 mb-6 select-none uppercase tracking-wider">
+      <nav className="flex items-center gap-1.5 text-[11px] font-semibold text-[#777777] mb-4 sm:mb-5 select-none uppercase tracking-wider">
         <Link to="/" className="hover:text-[#E00000] transition">Home</Link>
-        <ChevronRight className="w-3 h-3 text-zinc-700" />
+        <ChevronRight className="w-3 h-3 text-[#BBBBBB]" />
         <Link to="/cart" className="hover:text-[#E00000] transition">Cart</Link>
-        <ChevronRight className="w-3 h-3 text-zinc-700" />
-        <span className="text-white font-bold">Checkout</span>
+        <ChevronRight className="w-3 h-3 text-[#BBBBBB]" />
+        <span className="text-[#111111] font-bold">Checkout</span>
       </nav>
     );
   };
 
   const renderStepper = () => {
+    const steps = [
+      { id: 1, num: "1", label: "Review" },
+      { id: 2, num: "2", label: "Payment" },
+      { id: 3, num: "3", label: "Confirm" },
+    ];
+
     return (
-      <div className="flex items-center justify-between bg-[#111111] border border-white/8 rounded-2xl p-4 sm:p-5 mb-8 shadow-md select-none">
-        <div className="flex items-center gap-2">
-          {step > 1 ? (
-            <span className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs">
-              <Check className="w-3.5 h-3.5" />
-            </span>
-          ) : (
-            <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs transition-colors ${
-              step === 1 ? "bg-[#E00000] text-white" : "bg-[#1f1f1f] text-zinc-600"
-            }`}>
-              01
-            </span>
-          )}
-          <span className={`text-xs font-bold uppercase tracking-wider ${step === 1 ? "text-white" : "text-zinc-500"}`}>
-            Review
-          </span>
-        </div>
+      <div className="flex items-center justify-between bg-white border border-[#E5E5E5] rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 mb-6 shadow-xs select-none">
+        {steps.map((s, idx) => {
+          const isCompleted = step > s.id;
+          const isActive = step === s.id;
 
-        <ChevronRight className="w-4 h-4 text-zinc-700" />
+          return (
+            <React.Fragment key={s.id}>
+              <div className="flex items-center gap-2 shrink-0">
+                {isCompleted ? (
+                  <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs">
+                    <Check className="w-3.5 h-3.5" />
+                  </span>
+                ) : (
+                  <span
+                    className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center font-extrabold text-xs transition-colors ${
+                      isActive
+                        ? "bg-[#E00000] text-white"
+                        : "bg-[#F3F3F3] border border-[#E5E5E5] text-[#777777]"
+                    }`}
+                  >
+                    {s.num}
+                  </span>
+                )}
+                <span
+                  className={`text-[11px] sm:text-xs font-bold uppercase tracking-wider ${
+                    isActive
+                      ? "text-[#111111]"
+                      : isCompleted
+                      ? "text-emerald-700"
+                      : "text-[#888888]"
+                  }`}
+                >
+                  {s.label}
+                </span>
+              </div>
 
-        <div className="flex items-center gap-2">
-          {step > 2 ? (
-            <span className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs">
-              <Check className="w-3.5 h-3.5" />
-            </span>
-          ) : (
-            <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs transition-colors ${
-              step === 2 ? "bg-[#E00000] text-white" : "bg-[#1f1f1f] text-zinc-600"
-            }`}>
-              02
-            </span>
-          )}
-          <span className={`text-xs font-bold uppercase tracking-wider ${step === 2 ? "text-white" : "text-zinc-500"}`}>
-            Payment
-          </span>
-        </div>
-
-        <ChevronRight className="w-4 h-4 text-zinc-700" />
-
-        <div className="flex items-center gap-2">
-          <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs transition-colors ${
-            step === 3 ? "bg-[#E00000] text-white" : "bg-[#1f1f1f] text-zinc-600"
-          }`}>
-            03
-          </span>
-          <span className={`text-xs font-bold uppercase tracking-wider ${step === 3 ? "text-white" : "text-zinc-500"}`}>
-            Confirm
-          </span>
-        </div>
+              {idx < steps.length - 1 && (
+                <div
+                  className={`flex-1 h-[1.5px] mx-2.5 sm:mx-5 rounded-full transition-colors ${
+                    step > s.id ? "bg-emerald-500" : "bg-[#E5E5E5]"
+                  }`}
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
       </div>
     );
   };
 
-  const renderTrustStrip = () => {
+  const renderOrderSummary = (isPaymentStep = false) => {
+    const itemsList = isPaymentStep && serverOrder?.order_items?.length ? serverOrder.order_items : cart;
+    const totalCount = itemsList.reduce((sum, item) => sum + (item.quantity || 1), 0);
+    const summaryTotal = isPaymentStep ? payableAmount : cartSubtotal;
+    const computedSteamTotal = itemsList.reduce(
+      (sum, item) => sum + (item.games?.steam_price || 0) * (item.quantity || 1),
+      0
+    );
+    const effectiveSteamTotal = computedSteamTotal > 0 ? computedSteamTotal : cartSteamTotal;
+    const effectiveSavings = effectiveSteamTotal > summaryTotal ? effectiveSteamTotal - summaryTotal : 0;
+
     return (
-      <div className="bg-[#111111] border border-white/8 rounded-2xl p-4 text-xs text-zinc-500 select-none space-y-3">
-        <span className="text-[10px] text-zinc-400 uppercase font-black tracking-wider block">Order Information</span>
-        <div className="grid grid-cols-2 gap-3 text-[11px]">
-          <div className="flex items-center gap-1.5 font-bold"><Gamepad2 className="w-4 h-4 text-blue-500" /> Digital Product</div>
-          <div className="flex items-center gap-1.5 font-bold"><CreditCard className="w-4 h-4 text-amber-500" /> UPI Payment</div>
-          <div className="flex items-center gap-1.5 font-bold"><PackageSearch className="w-4 h-4 text-zinc-400" /> Order Tracking</div>
-          <div className="flex items-center gap-1.5 font-bold"><FaWhatsapp className="w-4 h-4 text-zinc-400" /> WhatsApp Support</div>
+      <div className="order-1 md:order-2 md:col-span-5 w-full md:sticky md:top-24 flex flex-col gap-4">
+        <div className="bg-white border border-[#E5E5E5] rounded-2xl shadow-sm overflow-hidden">
+          {/* Mobile collapsible summary toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileSummaryOpen((prev) => !prev)}
+            className="w-full md:hidden flex items-center justify-between gap-3 px-4 py-3.5 bg-white hover:bg-[#FAFAFA] transition text-left select-none"
+            aria-expanded={mobileSummaryOpen}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <ShoppingBag className="w-4 h-4 text-[#111111] shrink-0" />
+              <span className="text-sm font-bold text-[#111111] whitespace-nowrap">
+                Order Summary
+              </span>
+              <span className="text-xs font-medium text-[#777777] whitespace-nowrap">
+                ({totalCount})
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[#666666] shrink-0 transition-transform duration-200 ${
+                  mobileSummaryOpen ? "rotate-180" : ""
+                }`}
+              />
+            </div>
+            <span className="text-base font-black text-[#111111] tabular-nums shrink-0">
+              ₹{summaryTotal.toLocaleString()}
+            </span>
+          </button>
+
+          {/* Desktop sticky body + Mobile expanded body */}
+          <div className={`${mobileSummaryOpen ? "flex border-t border-[#EEEEEE] md:border-t-0" : "hidden md:flex"} p-5 sm:p-6 flex-col gap-4`}>
+            <div className="hidden md:flex items-center justify-between gap-3 pb-3.5 border-b border-[#EEEEEE] select-none">
+              <h3 className="text-sm sm:text-base font-black uppercase tracking-wider text-[#111111] flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-[#111111]" />
+                <span>Order Summary</span>
+              </h3>
+              <span className="text-[11px] font-semibold text-[#666666] bg-[#F5F5F5] border border-[#E5E5E5] px-2.5 py-0.5 rounded-full">
+                {totalCount} {totalCount === 1 ? "item" : "items"}
+              </span>
+            </div>
+
+            <div className="divide-y divide-[#EEEEEE] max-h-72 overflow-y-auto pr-1">
+              {itemsList.map((item) => {
+                const plat = item.platform_name || item.games?.platforms || item.games?.platform;
+                const qty = item.quantity || 1;
+                const linePrice = (item.games?.price || 0) * qty;
+                const lineSteam = (item.games?.steam_price || 0) * qty;
+
+                return (
+                  <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-3.5">
+                    {item.games?.image_url && (
+                      <img
+                        src={item.games.image_url}
+                        alt={item.games.title}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-12 h-16 object-cover rounded-xl shrink-0 bg-[#F5F5F5] border border-[#EEEEEE]"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0 flex flex-col gap-1">
+                      <h4 className="text-sm font-bold truncate text-[#111111] leading-snug">
+                        {item.games?.title}
+                      </h4>
+                      <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-[#666666] select-none">
+                        <PlatformBadge platform={plat} showName={false} imgSize="w-3.5 h-3.5" className="text-[#444444]" />
+                        <span>{getPlatformAccountType(plat)}</span>
+                        <span className="text-[#CCCCCC]">·</span>
+                        <span className="font-semibold text-[#555555]">Qty {qty}</span>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 flex flex-col items-end gap-0.5 tabular-nums select-none">
+                      <span className="text-sm font-extrabold text-[#111111]">
+                        ₹{linePrice.toLocaleString()}
+                      </span>
+                      {lineSteam > linePrice && (
+                        <span className="text-[11px] text-[#999999] line-through">
+                          ₹{lineSteam.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="border-t border-[#EEEEEE] pt-4 flex flex-col gap-2.5 text-xs select-none">
+              {effectiveSavings > 0 ? (
+                <>
+                  <div className="flex justify-between text-[#666666] font-medium tabular-nums">
+                    <span>Steam Value</span>
+                    <span>₹{effectiveSteamTotal.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between text-emerald-600 font-bold tabular-nums">
+                    <span>Store Discount</span>
+                    <span>- ₹{effectiveSavings.toLocaleString()}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between text-[#666666] font-medium tabular-nums">
+                  <span>Subtotal</span>
+                  <span>₹{summaryTotal.toLocaleString()}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-[#666666] font-medium">
+                <span>Digital Delivery</span>
+                <span className="text-emerald-600 font-bold">Free</span>
+              </div>
+
+              <div className="border-t border-[#EEEEEE] pt-3.5 mt-0.5 flex justify-between items-baseline">
+                <div>
+                  <span className="text-sm font-black uppercase tracking-wider text-[#111111]">
+                    {isPaymentStep ? "Payable Amount" : "Total Amount"}
+                  </span>
+                  {effectiveSavings > 0 && (
+                    <span className="text-[11px] font-semibold text-emerald-600 block mt-0.5">
+                      You save ₹{effectiveSavings.toLocaleString()}
+                    </span>
+                  )}
+                </div>
+                <span className="text-2xl font-black text-[#111111] tabular-nums">
+                  ₹{summaryTotal.toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-[#F8F8F8] border border-[#EEEEEE] rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-[#666666] font-medium select-none">
+              <Lock className="w-3.5 h-3.5 text-[#555555] shrink-0" />
+              <span>Encrypted checkout · Credentials delivered after payment check</span>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -523,7 +637,7 @@ const Checkout = () => {
   /* ================= TRUCK LOADER — order creation in progress ================= */
   if (orderCreating) {
     return (
-      <div className="min-h-screen bg-white pt-[68px] md:pt-[74px]">
+      <div className="min-h-screen bg-[#F8F8F8] pt-5 sm:pt-7 pb-28 lg:pb-20">
         <OrderProcessingLoader />
       </div>
     );
@@ -532,13 +646,14 @@ const Checkout = () => {
   /* ================= SKELETON LOAD — page hydrating from sessionStorage ================= */
   if (loading && !serverOrder && step === 1) {
     return (
-      <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans select-none">
-        <div className="max-w-[1320px] mx-auto space-y-8 animate-pulse">
-          <div className="h-4 bg-[#151515] rounded w-1/6"></div>
-          <div className="h-14 bg-[#151515] rounded-2xl w-full"></div>
-          <div className="grid md:grid-cols-12 gap-8">
-            <div className="md:col-span-7 h-96 bg-[#151515] rounded-2xl"></div>
-            <div className="md:col-span-5 h-80 bg-[#151515] rounded-2xl"></div>
+      <div className="min-h-screen bg-[#F8F8F8] text-[#1A1A1A] pt-5 sm:pt-7 pb-28 lg:pb-20 px-4 sm:px-6 font-sans select-none">
+        <div className="max-w-[1320px] mx-auto flex flex-col gap-6 animate-pulse">
+          <div className="h-4 bg-[#E5E5E5] rounded w-40"></div>
+          <div className="h-9 bg-[#E5E5E5] rounded w-64"></div>
+          <div className="h-14 bg-white border border-[#E5E5E5] rounded-2xl w-full"></div>
+          <div className="grid md:grid-cols-12 gap-6 lg:gap-8">
+            <div className="md:col-span-7 h-96 bg-white border border-[#E5E5E5] rounded-2xl"></div>
+            <div className="md:col-span-5 h-80 bg-white border border-[#E5E5E5] rounded-2xl"></div>
           </div>
         </div>
       </div>
@@ -546,13 +661,13 @@ const Checkout = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-20 px-4 sm:px-6 font-sans">
+    <div className="min-h-screen bg-[#F8F8F8] text-[#1A1A1A] pt-5 sm:pt-7 pb-28 lg:pb-20 px-4 sm:px-6 font-sans">
       <div className="max-w-[1320px] mx-auto animate-page-section">
         
         {/* BREADCRUMB */}
         {renderBreadcrumbs()}
 
-        <h1 className="text-3xl sm:text-[42px] font-black uppercase mb-8 text-white tracking-tight select-none">
+        <h1 className="text-2xl sm:text-[40px] font-black uppercase mb-5 sm:mb-7 text-[#1A1A1A] tracking-tight select-none">
           Secure <span className="text-[#E00000]">Checkout</span>
         </h1>
 
@@ -561,12 +676,12 @@ const Checkout = () => {
 
         {/* REQ USER AUTH CHECK */}
         {!user ? (
-          <div className="bg-[#111111] border border-white/8 rounded-2xl p-8 text-center max-w-xl mx-auto shadow-2xl space-y-5 my-10 select-none">
-            <div className="bg-white/5 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-2 border border-white/8 shadow-xl">
+          <div className="bg-white border border-[#E5E5E5] rounded-2xl p-6 sm:p-8 text-center max-w-xl mx-auto shadow-sm flex flex-col items-center gap-4 my-6 select-none">
+            <div className="bg-[#F8F8F8] w-16 h-16 rounded-full flex items-center justify-center mx-auto border border-[#E5E5E5]">
               <Lock className="w-8 h-8 text-[#E00000]" />
             </div>
-            <h2 className="text-2xl font-bold uppercase tracking-tight text-white">Login Required</h2>
-            <p className="text-zinc-400 text-xs uppercase tracking-wider leading-relaxed max-w-xs mx-auto">
+            <h2 className="text-2xl font-bold uppercase tracking-tight text-[#111111]">Login Required</h2>
+            <p className="text-[#666666] text-xs uppercase tracking-wider leading-relaxed max-w-xs mx-auto">
               An active account is required to securely deliver digital credentials to your profile dashboard.
             </p>
             <button
@@ -581,33 +696,50 @@ const Checkout = () => {
           </div>
         ) : step === 1 ? (
           /* ================= STEP 1: REVIEW ORDER ================= */
-          <div className="flex flex-col md:grid md:grid-cols-12 gap-8 items-start">
+          cart.length === 0 ? (
+            <div className="bg-white border border-[#E5E5E5] rounded-2xl p-6 sm:p-10 text-center max-w-lg mx-auto shadow-sm flex flex-col items-center gap-4 my-6 select-none">
+              <div className="bg-[#F8F8F8] w-14 h-14 rounded-full flex items-center justify-center border border-[#E5E5E5]">
+                <ShoppingBag className="w-6 h-6 text-[#E00000]" />
+              </div>
+              <h2 className="text-xl font-black uppercase tracking-tight text-[#111111]">Your Cart Is Empty</h2>
+              <p className="text-xs text-[#666666] max-w-xs leading-relaxed">
+                Add at least one game to your cart before starting checkout.
+              </p>
+              <Link
+                to="/games"
+                className="bg-[#E00000] hover:bg-[#F00000] text-white rounded-xl px-7 py-3 font-bold text-xs uppercase tracking-wider transition min-h-[44px] inline-flex items-center justify-center"
+              >
+                Browse Games
+              </Link>
+            </div>
+          ) : (
+          <div className="flex flex-col md:grid md:grid-cols-12 gap-5 lg:gap-8 items-start">
             
             {/* Form Input Details Column */}
-            <div className="order-2 md:order-1 md:col-span-7 w-full flex flex-col gap-6">
-              <form onSubmit={handleCreateOrder} className="bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xl">
-                <div>
-                  <h2 className="text-xl font-bold uppercase tracking-tight flex items-center gap-2 mb-1 text-white select-none">
-                    <User className="w-5 h-5 text-[#E00000]" /> Your Information
+            <div className="order-2 md:order-1 md:col-span-7 w-full flex flex-col gap-5">
+              <form onSubmit={handleCreateOrder} className="bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-7 flex flex-col gap-5 shadow-sm">
+                <div className="pb-3.5 border-b border-[#EEEEEE]">
+                  <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight flex items-center gap-2 mb-1 text-[#111111] select-none">
+                    <User className="w-5 h-5 text-[#E00000]" /> Contact & Delivery Details
                   </h2>
-                  <p className="text-xs text-zinc-500 select-none">These details are used for your order and delivery coordination.</p>
+                  <p className="text-xs text-[#666666] select-none">Enter your contact details for order tracking and delivery.</p>
                 </div>
 
-                <div className="space-y-4">
+                <div className="flex flex-col gap-4">
                   {/* Full Name */}
                   <div>
-                    <label className="block text-xs uppercase tracking-widest text-zinc-500 font-bold mb-2 select-none">Full Name</label>
+                    <label className="block text-xs uppercase tracking-widest text-[#555555] font-bold mb-2 select-none">Full Name</label>
                     <div className="relative">
-                      <User className="absolute left-4 top-3.5 w-4 h-4 text-zinc-500" />
+                      <User className="absolute left-4 top-3.5 w-4 h-4 text-[#777777]" />
                       <input
                         type="text"
                         name="billing_name"
                         autoComplete="name"
-                        placeholder="Gamer Username / Full Name"
+                        placeholder="Enter your full name"
                         required
                         value={formData.billing_name}
                         onChange={handleChange}
-                        className="w-full bg-[#080808] border border-white/8 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/30 outline-none transition"
+                        className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-4 py-3 text-sm text-[#111111] placeholder:text-[#999999] focus:bg-white focus:border-[#E00000] outline-none transition"
                         style={{ height: "48px" }}
                       />
                     </div>
@@ -615,405 +747,420 @@ const Checkout = () => {
 
                   {/* Email */}
                   <div>
-                    <label className="block text-xs uppercase tracking-widest text-zinc-500 font-bold mb-2 select-none">Email Address</label>
+                    <label className="block text-xs uppercase tracking-widest text-[#555555] font-bold mb-2 select-none">Email Address</label>
                     <div className="relative">
-                      <Mail className="absolute left-4 top-3.5 w-4 h-4 text-zinc-500" />
+                      <Mail className="absolute left-4 top-3.5 w-4 h-4 text-[#777777]" />
                       <input
                         type="email"
                         name="billing_email"
                         autoComplete="email"
-                        placeholder="gamer@example.com"
+                        placeholder="you@example.com"
                         required
                         value={formData.billing_email}
                         onChange={handleChange}
-                        className="w-full bg-[#080808] border border-white/8 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/30 outline-none transition"
+                        className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-4 py-3 text-sm text-[#111111] placeholder:text-[#999999] focus:bg-white focus:border-[#E00000] outline-none transition"
                         style={{ height: "48px" }}
                       />
                     </div>
+                    <p className="text-[11px] text-[#777777] mt-1.5 select-none">Order updates and receipts are linked to this email.</p>
                   </div>
 
                   {/* Phone */}
                   <div>
-                    <label className="block text-xs uppercase tracking-widest text-zinc-400 font-bold mb-2 select-none">WhatsApp Number</label>
+                    <label className="block text-xs uppercase tracking-widest text-[#555555] font-bold mb-2 select-none">WhatsApp Number</label>
                     <div className="relative">
-                      <FaWhatsapp className="absolute left-4 top-3.5 w-4 h-4 text-zinc-500" />
+                      <FaWhatsapp className="absolute left-4 top-3.5 w-4 h-4 text-[#25D366]" />
                       <input
                         type="tel"
+                        inputMode="tel"
                         name="billing_phone"
                         autoComplete="tel"
                         placeholder="e.g. 919876543210"
                         required
                         value={formData.billing_phone}
                         onChange={handleChange}
-                        className="w-full bg-[#080808] border border-white/8 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/30 outline-none transition"
+                        className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-4 py-3 text-sm text-[#111111] placeholder:text-[#999999] focus:bg-white focus:border-[#E00000] outline-none transition"
                         style={{ height: "48px" }}
                       />
                     </div>
-                    <p className="text-[10px] text-zinc-500 mt-2 select-none">Used for order coordination and support.</p>
+                    <p className="text-[11px] text-[#777777] mt-1.5 select-none">Used only for delivery coordination and fast support.</p>
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-white/5">
+                <div className="pt-4 border-t border-[#EEEEEE] flex flex-col gap-3">
                   <button
                     type="submit"
                     disabled={loading || cart.length === 0}
                     className="w-full bg-[#E00000] hover:bg-[#F00000] disabled:opacity-50 text-white rounded-xl py-3.5 font-bold transition flex items-center justify-center gap-2 uppercase tracking-wider active:scale-[0.98] hover:shadow-md min-h-[48px]"
-                    aria-label="Proceed to Payment"
+                    aria-label="Continue to Payment"
                   >
                     {loading ? "Creating Order..." : (
                       <>
-                        <span>Proceed to Payment</span>
+                        <span>Continue to Payment · ₹{cartSubtotal.toLocaleString()}</span>
                         <ArrowRight className="w-4 h-4 shrink-0" />
                       </>
                     )}
                   </button>
+                  <Link
+                    to="/cart"
+                    className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#666666] hover:text-[#111111] transition uppercase tracking-wider py-2"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Cart</span>
+                  </Link>
                 </div>
               </form>
-
-              {renderTrustStrip()}
             </div>
 
             {/* Right: Cart Summary Column */}
-            <div className="order-1 md:order-2 md:col-span-5 w-full md:sticky md:top-28 flex flex-col gap-6">
-              <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 shadow-xl flex flex-col gap-5">
-                <h3 className="text-lg font-bold uppercase tracking-tight text-white select-none flex items-center gap-2">
-                  <ShoppingBag className="w-5 h-5 text-zinc-500" /> Order Summary
-                </h3>
-
-                {/* Items loop list */}
-                <div className="flex flex-col gap-3 max-h-72 overflow-y-auto pr-1">
-                  {cart.map((item) => {
-                    const plat = item.platform_name || item.games?.platforms?.name || item.games?.platform;
-                    return (
-                      <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
-                        {item.games?.image_url && (
-                          <img
-                            src={item.games.image_url}
-                            alt={item.games.title}
-                            className="w-12 h-16 object-cover rounded-lg shrink-0"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <h4 className="text-xs font-bold truncate text-white leading-tight">{item.games?.title}</h4>
-                          <div className="flex items-center gap-1 mt-0.5 scale-90 origin-left">
-                            <PlatformBadge platform={plat} showName={true} className="text-zinc-500 font-bold" />
-                          </div>
-                          <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider mt-0.5">
-                            {getPlatformAccountType(plat)}
-                          </p>
-                          <p className="text-[9px] text-zinc-600 mt-0.5 select-none font-bold">Qty: {item.quantity}</p>
-                        </div>
-                      <div className="text-right select-none">
-                        <span className="text-xs font-extrabold text-white block">₹{(item.games?.price || 0) * item.quantity}</span>
-                        {item.games?.steam_price && item.games.steam_price > item.games.price && (
-                          <span className="text-[9px] text-zinc-500 line-through">₹{(item.games.steam_price * item.quantity).toLocaleString()}</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-                </div>
-
-                <div className="border-t border-white/5 pt-4 flex flex-col gap-2.5 text-xs select-none">
-                  <div className="flex justify-between text-zinc-500 font-bold">
-                    <span>Subtotal</span>
-                    <span>₹{cartSubtotal.toLocaleString()}</span>
-                  </div>
-                  {cartSavings > 0 && (
-                    <div className="flex justify-between text-emerald-400 text-xs font-extrabold bg-emerald-500/5 px-2.5 py-1.5 rounded border border-emerald-500/10">
-                      <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> You Save</span>
-                      <span>₹{cartSavings.toLocaleString()}</span>
-                    </div>
-                  )}
-                  <div className="border-t border-white/5 pt-3 flex justify-between items-center font-black text-sm">
-                    <span>Total Amount</span>
-                    <span className="text-[#E00000] text-lg">₹{cartSubtotal.toLocaleString()}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            {renderOrderSummary(false)}
 
           </div>
+          )
         ) : null}
 
         {/* STEP 2: UPI PAYMENT */}
         {step === 2 && (
-          <div className="flex flex-col md:grid md:grid-cols-12 gap-8 items-start">
+          <div className="flex flex-col md:grid md:grid-cols-12 gap-5 lg:gap-8 items-start">
             
-            {/* Left: QR Card & UTR Reference Submission Column */}
-            <div className="order-2 md:order-1 md:col-span-7 w-full flex flex-col gap-6">
-              <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xl">
-                <div>
-                  <h2 className="text-xl font-bold uppercase tracking-tight flex items-center gap-2 mb-1 text-white select-none">
-                    <CreditCard className="w-5 h-5 text-[#E00000]" /> Complete Payment
-                  </h2>
-                  <p className="text-xs text-zinc-500 select-none">Order #{orderId?.substring(0, 8).toUpperCase()} · Awaiting your UPI payment.</p>
+            {/* Left: Guided UPI Payment & UTR Verification Card */}
+            <div className="order-2 md:order-1 md:col-span-7 w-full flex flex-col gap-5">
+              <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-7 flex flex-col gap-6 shadow-sm">
+                
+                {/* Card Header */}
+                <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#EEEEEE]">
+                  <div>
+                    <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight flex items-center gap-2 text-[#111111] select-none">
+                      <CreditCard className="w-5 h-5 text-[#E00000] shrink-0" />
+                      <span>UPI Payment</span>
+                    </h2>
+                    <p className="text-xs text-[#666666] mt-0.5 select-none">
+                      Order #{orderId?.substring(0, 8).toUpperCase()}
+                    </p>
+                  </div>
+                  <div className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-xl px-3.5 py-2 text-right select-none shrink-0">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-[#666666] block">
+                      Total to Pay
+                    </span>
+                    <span className="text-lg sm:text-xl font-black text-[#111111] tabular-nums">
+                      ₹{payableAmount.toLocaleString()}
+                    </span>
+                  </div>
                 </div>
 
                 {serverOrder?.payment_status === "rejected" && (
-                  <div className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl p-4 text-xs font-semibold leading-relaxed mb-1 select-none">
-                    Your payment reference could not be verified. Please make the payment again and submit a valid reference.
+                  <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 text-xs font-semibold leading-relaxed select-none">
+                    Your previous payment reference could not be verified. Please pay again and enter a valid 12-digit UTR number.
                   </div>
                 )}
 
-                {/* Instructions */}
-                <div className="bg-[#080808] border border-white/8 rounded-xl p-5 select-none">
-                  <span className="text-[10px] text-zinc-400 uppercase font-black tracking-wider block mb-3">Concise Instructions</span>
-                  <div className="space-y-3 text-xs text-zinc-300">
-                    <div className="flex gap-2">
-                      <span className="w-4 h-4 rounded-full bg-[#E00000]/10 border border-[#E00000]/20 text-[#E00000] flex items-center justify-center text-[9px] font-black shrink-0">1</span>
-                      <span>Scan the QR code using your UPI app.</span>
+                {/* STEP 2A: Pay via QR or UPI App */}
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 select-none">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-6 h-6 rounded-full bg-zinc-900 text-white flex items-center justify-center text-xs font-extrabold shrink-0">
+                        1
+                      </span>
+                      <h3 className="text-sm font-extrabold text-[#111111]">
+                        Scan QR or Pay via UPI
+                      </h3>
                     </div>
-                    <div className="flex gap-2">
-                      <span className="w-4 h-4 rounded-full bg-[#E00000]/10 border border-[#E00000]/20 text-[#E00000] flex items-center justify-center text-[9px] font-black shrink-0">2</span>
-                      <span>Complete the exact order amount: <strong className="text-white font-extrabold">₹{payableAmount}</strong>.</span>
+                    <span className="text-[11px] font-medium text-[#777777]">
+                      GPay · PhonePe · Paytm · BHIM
+                    </span>
+                  </div>
+
+                  <div className="bg-[#FAFAFA] border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-5">
+                    {/* QR Box */}
+                    <div className="bg-white border border-[#E5E5E5] rounded-2xl p-3 w-40 h-40 sm:w-44 sm:h-44 shrink-0 flex items-center justify-center shadow-xs select-none">
+                      <img
+                        loading="lazy"
+                        src={storeSettings.upi_qr_url || "/upi-qr.png"}
+                        alt="UPI QR Code"
+                        className="w-full h-full object-contain"
+                      />
                     </div>
-                    <div className="flex gap-2">
-                      <span className="w-4 h-4 rounded-full bg-[#E00000]/10 border border-[#E00000]/20 text-[#E00000] flex items-center justify-center text-[9px] font-black shrink-0">3</span>
-                      <span>Copy the 12-digit transaction / UTR reference number.</span>
-                    </div>
-                    <div className="flex gap-2">
-                      <span className="w-4 h-4 rounded-full bg-[#E00000]/10 border border-[#E00000]/20 text-[#E00000] flex items-center justify-center text-[9px] font-black shrink-0">4</span>
-                      <span>Submit the copied UTR number reference below.</span>
+
+                    {/* UPI Details & Direct Pay */}
+                    <div className="flex-1 w-full flex flex-col gap-3 min-w-0">
+                      <div className="bg-white border border-[#E5E5E5] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 select-none">
+                        <div className="min-w-0">
+                          <span className="text-[10px] text-[#777777] block uppercase font-bold tracking-wider">
+                            UPI ID
+                          </span>
+                          <span className="font-mono text-xs sm:text-sm truncate text-[#111111] font-bold block mt-0.5 select-all">
+                            {storeSettings.upi_id}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCopyUPI}
+                          className="flex items-center gap-1.5 bg-[#F8F8F8] hover:bg-[#EFEFEF] border border-[#E5E5E5] text-[#333333] text-xs font-bold px-3 py-2 rounded-lg transition shrink-0 min-h-[38px]"
+                          aria-label="Copy UPI Address ID"
+                        >
+                          {copied ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <span className="text-emerald-600">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <a
+                        href={`upi://pay?pa=${encodeURIComponent(storeSettings.upi_id)}&pn=${encodeURIComponent(storeSettings.store_name || "CG39 Game Store")}&am=${payableAmount}&cu=INR&tn=${encodeURIComponent(`Order ${orderId?.substring(0, 8).toUpperCase() || ""}`)}`}
+                        className="md:hidden w-full bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl py-3 px-4 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-xs active:scale-[0.98]"
+                      >
+                        <CreditCard className="w-4 h-4 text-white shrink-0" />
+                        <span className="text-white">Open UPI App · Pay ₹{payableAmount.toLocaleString()}</span>
+                      </a>
+
+                      <p className="text-xs text-[#555555] leading-relaxed select-none text-center sm:text-left">
+                        Pay exact <strong className="text-[#111111]">₹{payableAmount.toLocaleString()}</strong>, then copy the 12-digit UTR number from your receipt.
+                      </p>
                     </div>
                   </div>
                 </div>
 
-                {/* QR Code Container */}
-                <div className="bg-white rounded-2xl p-5 w-48 h-48 mx-auto flex items-center justify-center shadow-lg select-none">
-                  <img
-                    loading="lazy"
-                    src="/upi-qr.png"
-                    alt="UPI QR Code Scan"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-
-                {/* QR Code Scan-to-pay */}
-                {storeSettings.upi_qr_url && (
-                  <div className="flex flex-col items-center justify-center bg-white border border-[#E5E5E5] rounded-xl p-4 select-none shadow-xs">
-                    <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider mb-2">Scan QR Code to Pay</span>
-                    <img 
-                      src={storeSettings.upi_qr_url} 
-                      alt="UPI QR Code" 
-                      className="w-44 h-44 object-contain rounded-lg p-1 bg-white border border-zinc-100 shadow-xs"
-                    />
+                {/* STEP 2B: Enter UTR & Confirm */}
+                <div className="flex flex-col gap-3.5 pt-2 border-t border-[#EEEEEE]">
+                  <div className="flex items-center justify-between gap-2 select-none">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-zinc-900 text-white flex items-center justify-center text-xs font-extrabold shrink-0">
+                        2
+                      </span>
+                      <h3 className="text-sm font-extrabold text-[#111111] truncate">
+                        Enter UTR / Ref No.
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowUtrHelp((prev) => !prev)}
+                      className="text-xs font-semibold text-[#666666] hover:text-[#111111] underline underline-offset-2 whitespace-nowrap shrink-0"
+                    >
+                      {showUtrHelp ? "Hide help" : "Where is UTR?"}
+                    </button>
                   </div>
-                )}
 
-                {/* UPI address display */}
-                <div className="flex items-center justify-between bg-[#080808] border border-white/8 rounded-xl p-4 select-none">
-                  <div className="min-w-0">
-                    <span className="text-[10px] text-zinc-500 block uppercase font-bold tracking-wider">UPI Address</span>
-                    <span className="font-mono text-sm truncate text-white block mt-0.5 select-all">{storeSettings.upi_id}</span>
-                  </div>
-                  <button
-                    onClick={handleCopyUPI}
-                    className="flex items-center gap-1.5 bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] hover:border-[#D4D4D4] text-[#555555] hover:text-[#111111] text-xs font-bold px-3 py-2 rounded-lg transition shrink-0 min-h-[44px]"
-                    aria-label="Copy UPI Address ID"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-500" />
-                        <span className="text-emerald-500">Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                  {showUtrHelp && (
+                    <div className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-xl p-3.5 text-xs text-[#555555] leading-relaxed select-none">
+                      Open your UPI app&apos;s payment receipt and look for <strong className="text-[#111111]">UPI Transaction ID</strong> (GPay), <strong className="text-[#111111]">UTR</strong> (PhonePe), or <strong className="text-[#111111]">UPI Ref No.</strong> (Paytm) — usually 12 digits.
+                    </div>
+                  )}
 
-                {/* UTR Input Form */}
-                <div className="space-y-4">
                   <div>
-                    <label className="block text-xs uppercase tracking-widest text-zinc-500 font-bold mb-2 select-none">Transaction / UTR Number</label>
                     <input
                       type="text"
+                      autoComplete="off"
                       maxLength={35}
-                      placeholder="Enter 12-digit transaction ID"
+                      placeholder="e.g. 412345678901 (12-digit UTR)"
                       value={transactionId}
-                      onChange={(e) => setTransactionId(e.target.value)}
-                      className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl px-4 py-3.5 text-center text-sm font-mono tracking-widest uppercase focus:border-[#E00000] focus:ring-1 focus:ring-[#E00000]/30 outline-none text-[#111111] transition placeholder-[#AAAAAA]"
-                      style={{ height: "48px" }}
+                      onChange={(e) => {
+                        setTransactionId(e.target.value);
+                        if (utrError) setUtrError("");
+                      }}
+                      className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl px-4 py-3.5 text-center text-sm font-mono tracking-wider uppercase focus:bg-white focus:border-[#E00000] outline-none text-[#111111] transition placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder-[#999999]"
+                      style={{ height: "50px" }}
+                      aria-label="Transaction or UTR number"
                     />
                     {utrError && (
-                      <p className="text-[11px] text-red-500 font-bold mt-1.5 select-none text-center">
+                      <p className="text-xs text-red-600 font-semibold mt-2 select-none text-center">
                         {utrError}
                       </p>
                     )}
                   </div>
 
-                  <div className="pt-2 flex gap-4 select-none">
+                  <button
+                    type="button"
+                    onClick={handleConfirmPayment}
+                    disabled={loading}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl py-3.5 font-bold uppercase text-xs sm:text-sm tracking-wider transition shadow-sm min-h-[50px] flex items-center justify-center gap-2 active:scale-[0.99]"
+                    aria-label="Verify and submit payment reference"
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Submitting Payment...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>Verify &amp; Submit Payment</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#EEEEEE] select-none">
                     <button
+                      type="button"
                       onClick={handleGoBack}
-                      className="flex-1 bg-white border border-[#E5E5E5] hover:border-[#D4D4D4] text-[#555555] hover:text-[#111111] hover:bg-[#F5F5F5] rounded-xl py-3.5 text-xs font-bold uppercase transition flex items-center justify-center gap-2 min-h-[48px]"
-                      aria-label="Go back to order details review"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#555555] hover:text-[#111111] transition py-1.5"
+                      aria-label="Go back to contact details"
                     >
-                      <ArrowLeft className="w-4 h-4 shrink-0" />
-                      <span>Back</span>
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Edit Contact Details</span>
                     </button>
                     <button
-                      onClick={handleConfirmPayment}
-                      disabled={loading}
-                      className="flex-[2] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl py-3.5 font-bold uppercase tracking-wider transition shadow-lg shadow-emerald-950/40 min-h-[48px] flex items-center justify-center gap-2"
-                      aria-label="Submit Payment Reference details"
-                    >
-                      {loading ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                          <span>Submitting payment reference...</span>
-                        </>
-                      ) : (
-                        <span>Submit Payment Reference</span>
-                      )}
-                    </button>
-                  </div>
-                  
-                  <div className="text-center pt-2 select-none">
-                    <button
+                      type="button"
                       onClick={handleResetCheckout}
-                      className="text-xs text-zinc-500 hover:text-[#E00000] underline uppercase tracking-wider font-semibold"
+                      className="text-xs font-semibold text-[#777777] hover:text-[#E00000] transition py-1.5"
                     >
                       Cancel Order
                     </button>
                   </div>
                 </div>
               </div>
-
-              {renderTrustStrip()}
             </div>
 
             {/* Right: Cart Summary Column */}
-            <div className="order-1 md:order-2 md:col-span-5 w-full md:sticky md:top-28 flex flex-col gap-6">
-              <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 shadow-xl flex flex-col gap-5">
-                <h3 className="text-lg font-bold uppercase tracking-tight text-white select-none flex items-center gap-2">
-                  <ShoppingBag className="w-5 h-5 text-zinc-500" /> Order Summary
-                </h3>
-
-                <div className="flex flex-col gap-4 select-none">
-                  <div className="flex justify-between text-zinc-500 text-xs font-bold">
-                    <span>Payable Amount</span>
-                    <span className="font-extrabold text-white text-base">₹{payableAmount.toLocaleString()}</span>
-                  </div>
-                  {((serverOrder?.total_price ? (cartSteamTotal - serverOrder.total_price) : cartSavings)) > 0 && (
-                    <div className="flex justify-between text-emerald-400 text-xs font-extrabold bg-emerald-500/5 px-2.5 py-1.5 rounded border border-emerald-500/10">
-                      <span>You Save</span>
-                      <span>₹{((serverOrder?.total_price ? (cartSteamTotal - serverOrder.total_price) : cartSavings)).toLocaleString()}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="border-t border-white/5 pt-4 flex flex-col gap-3 max-h-60 overflow-y-auto pr-1">
-                  {(serverOrder?.order_items || cart).map((item) => {
-                    const plat = item.platform_name || item.games?.platforms?.name || item.games?.platform;
-                    return (
-                      <div key={item.id} className="flex gap-3 items-center bg-[#080808] p-3 rounded-xl border border-white/8">
-                        {item.games?.image_url && (
-                          <img
-                            src={item.games.image_url}
-                            alt={item.games.title}
-                            className="w-10 h-14 object-cover rounded-lg shrink-0"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <h4 className="text-xs font-bold truncate text-white leading-tight">{item.games?.title}</h4>
-                          <div className="flex items-center gap-1 mt-0.5 scale-90 origin-left">
-                            <PlatformBadge platform={plat} showName={true} className="text-zinc-500 font-bold" />
-                          </div>
-                          <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider mt-0.5">
-                            {getPlatformAccountType(plat)}
-                          </p>
-                          <p className="text-[9px] text-zinc-600 mt-0.5 select-none font-bold">Qty: {item.quantity}</p>
-                        </div>
-                      <div className="text-right">
-                        <span className="text-xs font-extrabold text-white block">₹{(item.games?.price || 0) * item.quantity}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-                </div>
-              </div>
-            </div>
+            {renderOrderSummary(true)}
 
           </div>
         )}
 
         {/* STEP 3: PENDING CONFIRMATION */}
         {step === 3 && (
-          <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 sm:p-10 max-w-xl mx-auto shadow-xl text-center flex flex-col gap-6">
-            <div className="bg-yellow-500/10 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-2 border border-yellow-500/20 shadow-xl select-none">
-              <Clock className="w-8 h-8 text-yellow-500 animate-pulse-slow" />
+          <div className="bg-white border border-[#E5E5E5] rounded-2xl p-5 sm:p-8 max-w-2xl mx-auto shadow-sm flex flex-col gap-6">
+            
+            {/* Hero Status Header */}
+            <div className="text-center flex flex-col items-center gap-3 pb-5 border-b border-[#EEEEEE]">
+              <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center select-none">
+                <Check className="w-7 h-7 text-emerald-600" />
+              </div>
+              <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-700 border border-amber-200 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider select-none">
+                <Clock className="w-3.5 h-3.5" />
+                <span>Awaiting Payment Verification</span>
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-[#111111] select-none">
+                Payment Details Received
+              </h2>
+              <p className="text-xs sm:text-sm text-[#666666] leading-relaxed max-w-md mx-auto select-none">
+                Thank you for your order! Our team is verifying your UTR reference—usually completed within <strong className="text-[#111111]">5–15 minutes</strong>.
+              </p>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-tight text-white select-none">Payment Reference Submitted</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed max-w-md mx-auto select-none">
-              We have received your transaction details. An administrator will verify the payment against the bank record and deliver your game account coordinates.
-            </p>
 
-            <div className="bg-[#080808] border border-white/8 rounded-xl p-5 text-left flex flex-col gap-3.5 text-xs select-none">
-              <div className="flex justify-between">
-                <span className="text-zinc-500 uppercase font-bold">Order ID</span>
-                <span className="font-mono text-xs text-white select-all">#{orderId?.substring(0, 8).toUpperCase()}</span>
+            {/* Digital Payment Receipt */}
+            <div className="bg-[#FAFAFA] border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5 text-xs select-none">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E5E5E5]">
+                <span className="text-[11px] font-black uppercase tracking-wider text-[#666666]">
+                  Order Receipt
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shortId = `#${orderId?.substring(0, 8).toUpperCase() || ""}`;
+                    navigator.clipboard.writeText(orderId || shortId);
+                    setOrderIdCopied(true);
+                    toast.success("Order ID copied");
+                    setTimeout(() => setOrderIdCopied(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1.5 bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] px-2.5 py-1 rounded-lg font-mono text-xs font-bold text-[#111111] transition"
+                  aria-label="Copy Order ID"
+                >
+                  <span>#{orderId?.substring(0, 8).toUpperCase()}</span>
+                  {orderIdCopied ? (
+                    <Check className="w-3 h-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3 h-3 text-[#666666]" />
+                  )}
+                </button>
               </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500 uppercase font-bold">Payable Amount</span>
-                <span className="font-bold text-white">₹{payableAmount || serverOrder?.total_price || 0}</span>
+
+              <div className="flex justify-between items-center">
+                <span className="text-[#666666] font-medium">Amount Paid</span>
+                <span className="text-base font-black text-[#111111] tabular-nums">
+                  ₹{(payableAmount || serverOrder?.total_price || 0).toLocaleString()}
+                </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500 uppercase font-bold">Transaction Reference ID</span>
-                <span className="font-mono text-zinc-300">{transactionId || serverOrder?.transaction_id || "N/A"}</span>
+
+              <div className="flex justify-between items-center gap-3">
+                <span className="text-[#666666] font-medium shrink-0">UTR / Reference No.</span>
+                <span className="font-mono text-[#111111] font-bold truncate select-all">
+                  {transactionId || serverOrder?.transaction_id || "N/A"}
+                </span>
               </div>
-              <div className="flex justify-between items-center pt-3.5 border-t border-white/5">
-                <span className="text-zinc-500 uppercase font-bold">Verification Status</span>
-                <span className="bg-yellow-500/5 text-yellow-400 border border-yellow-500/10 px-2.5 py-1 rounded text-[10px] font-black uppercase tracking-wider">
-                  Awaiting Verification
+
+              {(serverOrder?.billing_email || formData.billing_email) && (
+                <div className="flex justify-between items-center gap-3">
+                  <span className="text-[#666666] font-medium shrink-0">Delivery Email</span>
+                  <span className="text-[#333333] font-semibold truncate">
+                    {serverOrder?.billing_email || formData.billing_email}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex justify-between items-center pt-3 border-t border-[#EEEEEE]">
+                <span className="text-[#666666] font-medium">Verification Status</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700">
+                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                  Pending Check
                 </span>
               </div>
             </div>
 
-            {/* What happens next */}
-            <div className="bg-[#0d0d0d] border border-white/8 rounded-xl p-5 text-left flex flex-col gap-4 select-none">
-              <span className="text-[10px] text-zinc-500 uppercase font-black tracking-wider block border-b border-white/5 pb-2">What Happens Next</span>
-              <div className="flex flex-col gap-3 text-xs text-zinc-300">
-                <div className="flex gap-2">
-                  <span className="w-4 h-4 rounded-full bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 flex items-center justify-center text-[9px] font-black shrink-0">1</span>
-                  <div className="leading-tight">
-                    <span className="font-bold text-white block">Payment Verification</span>
-                    <span className="text-[10px] text-zinc-500">Your transaction reference is reviewed against bank records.</span>
+            {/* Connected Next-Steps Timeline */}
+            <div className="bg-white border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5 select-none">
+              <span className="text-[11px] text-[#666666] uppercase font-black tracking-wider block">
+                What Happens Next
+              </span>
+              <div className="flex flex-col gap-3.5">
+                <div className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center text-[11px] font-black shrink-0 mt-0.5">
+                    1
+                  </span>
+                  <div>
+                    <span className="text-xs font-bold text-[#111111] block">Payment Verification</span>
+                    <span className="text-xs text-[#666666]">
+                      Your UTR reference is matched against our UPI statement.
+                    </span>
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <span className="w-4 h-4 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-400 flex items-center justify-center text-[9px] font-black shrink-0">2</span>
-                  <div className="leading-tight">
-                    <span className="font-bold text-zinc-400 block">Order Processing</span>
-                    <span className="text-[10px] text-zinc-600">Your game order is prepared for delivery after verification.</span>
+                <div className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-[#F5F5F5] border border-[#E5E5E5] text-[#666666] flex items-center justify-center text-[11px] font-black shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <div>
+                    <span className="text-xs font-bold text-[#333333] block">Credentials Prepared</span>
+                    <span className="text-xs text-[#777777]">
+                      Your game account details &amp; activation steps are assigned to your order.
+                    </span>
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <span className="w-4 h-4 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-400 flex items-center justify-center text-[9px] font-black shrink-0">3</span>
-                  <div className="leading-tight">
-                    <span className="font-bold text-zinc-400 block">Delivery Complete</span>
-                    <span className="text-[10px] text-zinc-600">Game details are delivered and visible in your Order Status.</span>
+                <div className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-[#F5F5F5] border border-[#E5E5E5] text-[#666666] flex items-center justify-center text-[11px] font-black shrink-0 mt-0.5">
+                    3
+                  </span>
+                  <div>
+                    <span className="text-xs font-bold text-[#333333] block">Ready in Order Status</span>
+                    <span className="text-xs text-[#777777]">
+                      Track live updates and access your game details anytime in Order Status.
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* CTAs */}
-            <div className="flex flex-col sm:flex-row gap-4 select-none">
+            {/* Primary & Secondary CTAs */}
+            <div className="flex flex-col sm:flex-row gap-3 select-none">
               <button
+                type="button"
                 onClick={() => {
-                  sessionStorage.clear();
+                  clearCg39SessionStorage();
                   navigate(`/order-status?id=${orderId}`);
                 }}
-                className="flex-1 bg-[#E00000] hover:bg-[#F00000] text-white rounded-xl py-4 font-bold uppercase text-xs tracking-wider transition hover:shadow-md min-h-[48px] flex items-center justify-center gap-2 active:scale-[0.98]"
+                className="flex-[1.3] bg-[#E00000] hover:bg-[#F00000] text-white rounded-xl py-3.5 px-5 font-bold uppercase text-xs tracking-wider transition shadow-xs min-h-[48px] flex items-center justify-center gap-2 active:scale-[0.98]"
                 aria-label="Track Order Status details"
               >
                 <span>View Order Status</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
               <button
+                type="button"
                 onClick={() => {
                   const orderPayload = {
                     ...(serverOrder || {}),
@@ -1029,22 +1176,33 @@ const Checkout = () => {
                       ? purchasedGameIds.map(id => ({ game_id: id, quantity: 1 }))
                       : []
                   };
-                  window.open(getWhatsAppOrderUrl(orderPayload), "_blank");
+                  openInNewTab(getWhatsAppOrderUrl(orderPayload));
                 }}
-                className="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded-xl py-4 font-bold uppercase text-xs tracking-wider transition min-h-[48px] flex items-center justify-center gap-2 active:scale-[0.98] border-0"
+                className="flex-1 bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] text-[#111111] rounded-xl py-3.5 px-5 font-bold uppercase text-xs tracking-wider transition min-h-[48px] flex items-center justify-center gap-2 active:scale-[0.98]"
                 aria-label="Contact support on WhatsApp"
               >
-                <FaWhatsapp className="w-4 h-4" />
-                <span>Contact Support</span>
+                <FaWhatsapp className="w-4 h-4 text-[#25D366] shrink-0" />
+                <span>WhatsApp Support</span>
               </button>
             </div>
-            
-            <div className="pt-2 select-none">
+
+            <div className="flex items-center justify-center gap-6 pt-2 border-t border-[#EEEEEE] select-none">
               <button
-                onClick={handleResetCheckout}
-                className="text-xs text-zinc-500 hover:text-zinc-300 underline uppercase tracking-wider font-semibold"
+                type="button"
+                onClick={() => {
+                  clearCg39SessionStorage();
+                  navigate("/games");
+                }}
+                className="text-xs font-semibold text-[#555555] hover:text-[#111111] transition"
               >
-                Start A New Checkout
+                Browse More Games
+              </button>
+              <button
+                type="button"
+                onClick={handleResetCheckout}
+                className="text-xs font-semibold text-[#777777] hover:text-[#E00000] transition"
+              >
+                Start New Checkout
               </button>
             </div>
           </div>

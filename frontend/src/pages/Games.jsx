@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
+import { cachedGet } from "../utils/apiCache";
 import { 
   MagnifyingGlass as Search, 
   CaretLeft as ChevronLeft, 
   CaretRight as ChevronRight, 
   SlidersHorizontal, 
   X, 
-  Tag, 
   ArrowClockwise as RotateCcw,
   ShieldCheck,
-  SealCheck as BadgeCheck,
   Package,
   Sword as Swords,
   Compass,
@@ -18,12 +17,7 @@ import {
   Car,
   Ghost as Skull,
   Flame,
-  GameController as Gamepad,
-  GameController as Gamepad2,
-  Headset as Headphones,
   Sliders,
-  TrendUp as TrendingUp,
-  Gift,
   MapTrifold as Map,
   Ghost,
   Sword as Dumbbell,
@@ -54,9 +48,12 @@ import {
   Key,
   Globe
 } from "@phosphor-icons/react";
-import { FaWhatsapp } from "react-icons/fa";
+import { GameIcon as Gamepad2 } from "../components/PlatformBadge";
 import { GameCard } from "../components/GameCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
+import { StoreLoader } from "../components/StoreLoader";
+
+const Gamepad = Gamepad2;
 
 
 const API = process.env.REACT_APP_BACKEND_URL || "http://localhost:5000";
@@ -76,7 +73,6 @@ const FALLBACK_PLATFORMS = [
 ];
 
 const Games = () => {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [platforms, setPlatforms] = useState([]);
 
@@ -98,14 +94,26 @@ const Games = () => {
   const maxPriceVal = searchParams.get("maxPrice") || "";
   const minSteamPriceVal = searchParams.get("minSteamPrice") || "";
   const sortByVal = searchParams.get("sortBy") || "";
+  const isNewVal = searchParams.get("is_new") === "true";
+  const isBundleVal = searchParams.get("is_bundle") === "true";
   const pageVal = parseInt(searchParams.get("page") || "0", 10);
 
   const [allGames, setAllGames] = useState([]);
   const [totalGamesCount, setTotalGamesCount] = useState(0);
+  const [latestCollection, setLatestCollection] = useState([]);
+  const [comboCollection, setComboCollection] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [error, setError] = useState("");
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+  const [draftFilters, setDraftFilters] = useState({
+    category: "",
+    platform: "",
+    maxPrice: "",
+    minSteamPrice: "",
+    sortBy: ""
+  });
   const [retryTrigger, setRetryTrigger] = useState(0);
 
   // Sync inputs locally to avoid sluggish typing before committing to URL
@@ -115,30 +123,22 @@ const Games = () => {
     setLocalSearch(searchVal);
   }, [searchVal]);
 
-  /* ================= FETCH CATEGORIES ONCE ================= */
+  /* ================= FETCH CATEGORIES & PLATFORMS ONCE (CACHED) ================= */
   useEffect(() => {
-    const loadCategories = async () => {
-      try {
-        const res = await axios.get(`${API}/api/categories`);
-        setCategories(res.data || []);
-      } catch (err) {
-        console.error("Categories fetch error:", err);
-      }
-    };
-    loadCategories();
-  }, []);
-
-  /* ================= FETCH PLATFORMS ONCE ================= */
-  useEffect(() => {
-    const loadPlatforms = async () => {
-      try {
-        const res = await axios.get(`${API}/api/platforms`);
-        setPlatforms(res.data || []);
-      } catch (err) {
-        console.error("Platforms fetch error:", err);
-      }
-    };
-    loadPlatforms();
+    let active = true;
+    cachedGet(`${API}/api/categories`)
+      .then((data) => { if (active) setCategories(data || []); })
+      .catch((err) => console.error("Categories fetch error:", err));
+    cachedGet(`${API}/api/platforms`)
+      .then((data) => { if (active) setPlatforms(data || []); })
+      .catch((err) => console.error("Platforms fetch error:", err));
+    cachedGet(`${API}/api/games?is_new=true&limit=8&fields=summary`)
+      .then((data) => { if (active) setLatestCollection(Array.isArray(data?.games) ? data.games : []); })
+      .catch((err) => console.error("Latest collection fetch error:", err));
+    cachedGet(`${API}/api/games?is_bundle=true&limit=8&fields=summary`)
+      .then((data) => { if (active) setComboCollection(Array.isArray(data?.games) ? data.games : []); })
+      .catch((err) => console.error("Combo collection fetch error:", err));
+    return () => { active = false; };
   }, []);
 
   /* ================= FETCH PAGINATED GAMES WITH CANCELLATION ================= */
@@ -159,7 +159,10 @@ const Games = () => {
             product_type: productTypeVal,
             maxPrice: maxPriceVal,
             minSteamPrice: minSteamPriceVal,
-            sortBy: sortByVal
+            sortBy: sortByVal,
+            is_new: isNewVal ? "true" : "",
+            is_bundle: isBundleVal ? "true" : "",
+            fields: "summary"
           },
           signal: controller.signal
         });
@@ -215,6 +218,7 @@ const Games = () => {
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
+          setHasLoadedOnce(true);
         }
       }
     };
@@ -223,7 +227,7 @@ const Games = () => {
     return () => {
       controller.abort();
     };
-  }, [pageVal, searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal, retryTrigger]);
+  }, [pageVal, searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal, isNewVal, isBundleVal, retryTrigger]);
 
   /* ================= URL FILTER MUTATOR ================= */
   const handleFilterChange = (keyOrObject, value) => {
@@ -324,12 +328,21 @@ const Games = () => {
     if (maxPriceVal) count++;
     if (minSteamPriceVal) count++;
     if (sortByVal) count++;
+    if (isNewVal) count++;
+    if (isBundleVal) count++;
     return count;
-  }, [searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal]);
+  }, [searchVal, categoryVal, platformVal, productTypeVal, maxPriceVal, minSteamPriceVal, sortByVal, isNewVal, isBundleVal]);
 
-  // Lock body scroll when mobile sheet open
+  // Sync draft filters & lock body scroll when mobile sheet opens
   useEffect(() => {
     if (filterDrawerOpen) {
+      setDraftFilters({
+        category: getSelectedCategoryId() || "",
+        platform: platformVal || "",
+        maxPrice: maxPriceVal || "",
+        minSteamPrice: minSteamPriceVal || "",
+        sortBy: sortByVal || ""
+      });
       document.body.style.overflow = "hidden";
     } else {
       document.body.style.overflow = "unset";
@@ -337,6 +350,7 @@ const Games = () => {
     return () => {
       document.body.style.overflow = "unset";
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterDrawerOpen]);
 
   // Close sheet on Escape key down
@@ -476,7 +490,7 @@ const Games = () => {
 
   // Compact active filter chips block
   const renderFilterChips = () => {
-    if (!searchVal && !categoryVal && !platformVal && !productTypeVal && !maxPriceVal && !minSteamPriceVal && !sortByVal) return null;
+    if (!searchVal && !categoryVal && !platformVal && !productTypeVal && !maxPriceVal && !minSteamPriceVal && !sortByVal && !isNewVal && !isBundleVal) return null;
     return (
       <div className="flex flex-wrap gap-2 items-center mb-8 bg-[#0D0D0D] border border-white/8 rounded-2xl p-4">
         <span className="text-[10px] uppercase text-zinc-500 tracking-wider font-extrabold mr-2">Filters:</span>
@@ -527,6 +541,20 @@ const Games = () => {
           <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
             Sort: {getSortLabel()}
             <button onClick={() => handleFilterChange("sortBy", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove sort filter"><X className="w-3 h-3" /></button>
+          </span>
+        )}
+
+        {isNewVal && (
+          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+            Latest Games
+            <button onClick={() => handleFilterChange("is_new", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove latest games filter"><X className="w-3 h-3" /></button>
+          </span>
+        )}
+
+        {isBundleVal && (
+          <span className="flex items-center gap-1.5 bg-[#141414] text-white border border-white/8 px-3 py-1 rounded-full text-xs font-bold transition">
+            Combo Games
+            <button onClick={() => handleFilterChange("is_bundle", "")} className="text-zinc-500 hover:text-[#E10600] ml-1" aria-label="Remove combo games filter"><X className="w-3 h-3" /></button>
           </span>
         )}
 
@@ -641,6 +669,22 @@ const Games = () => {
     </div>
   );
 
+  const isCatalogLanding =
+    !searchVal &&
+    !categoryVal &&
+    !platformVal &&
+    !productTypeVal &&
+    !maxPriceVal &&
+    !minSteamPriceVal &&
+    !sortByVal &&
+    !isNewVal &&
+    !isBundleVal &&
+    pageVal === 0;
+
+  if (loading && !hasLoadedOnce) {
+    return <StoreLoader label="Loading Games" />;
+  }
+
   return (
     <div className="min-h-screen bg-[#080808] text-white pt-[68px] md:pt-[74px] pb-16 px-4 sm:px-6 font-sans">
       <div className="max-w-[1400px] mx-auto animate-page-section">
@@ -648,20 +692,75 @@ const Games = () => {
         {/* BREADCRUMB */}
         {renderBreadcrumbs()}
 
-        {/* PAGE INTRO */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8 pb-4">
+        {/* PAGE INTRO & COLLECTION SWITCHER */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-6 pb-4">
           <div>
             <h1 className="text-3xl sm:text-[42px] font-extrabold uppercase tracking-tight leading-none mb-3">
-              Explore <span className="text-[#E10600]">Games</span>
+              {isBundleVal ? (
+                <>Combo <span className="text-[#E10600]">Games</span></>
+              ) : isNewVal ? (
+                <>Latest <span className="text-[#E10600]">Games</span></>
+              ) : (
+                <>Explore <span className="text-[#E10600]">Games</span></>
+              )}
             </h1>
             <p className="text-[#A1A1AA] text-xs sm:text-sm max-w-xl">
-              Discover PC games across genres and price ranges.
+              {isBundleVal
+                ? "All-in-one Steam combo packs — unlock massive game libraries inside a single Steam account."
+                : isNewVal
+                ? "Freshly added and upcoming PC releases ready for instant checkout."
+                : "Discover PC games across genres, latest releases, and value combo packs."}
             </p>
           </div>
 
-          <div className="text-[#A1A1AA] text-xs uppercase tracking-wider font-bold shrink-0 hidden md:block select-none">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 select-none">
+            <button
+              type="button"
+              onClick={() => handleFilterChange({ is_new: "", is_bundle: "", page: "0" })}
+              className={`h-10 px-4 rounded-xl text-xs font-bold uppercase tracking-wider border transition flex items-center gap-2 cursor-pointer ${
+                !isNewVal && !isBundleVal
+                  ? "bg-[#E10600] border-[#E10600] text-white"
+                  : "bg-[#F5F5F5] border-[#E5E5E5] text-[#444444] hover:bg-[#ECECEC] hover:border-[#D5D5D5] hover:text-[#111111]"
+              }`}
+            >
+              <span>All Games</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFilterChange({ is_new: isNewVal ? "" : "true", is_bundle: "", page: "0" })}
+              className={`h-10 px-4 rounded-xl text-xs font-bold uppercase tracking-wider border transition flex items-center gap-2 cursor-pointer ${
+                isNewVal
+                  ? "bg-[#E10600] border-[#E10600] text-white"
+                  : "bg-[#F5F5F5] border-[#E5E5E5] text-[#444444] hover:bg-[#ECECEC] hover:border-[#D5D5D5] hover:text-[#111111]"
+              }`}
+            >
+              <span>Latest Games</span>
+              {latestCollection.length > 0 && (
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${isNewVal ? "bg-[#B50000] text-white" : "bg-white border border-[#E5E5E5] text-[#333333]"}`}>
+                  {latestCollection.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFilterChange({ is_bundle: isBundleVal ? "" : "true", is_new: "", page: "0" })}
+              className={`h-10 px-4 rounded-xl text-xs font-bold uppercase tracking-wider border transition flex items-center gap-2 cursor-pointer ${
+                isBundleVal
+                  ? "bg-[#E10600] border-[#E10600] text-white"
+                  : "bg-[#F5F5F5] border-[#E5E5E5] text-[#444444] hover:bg-[#ECECEC] hover:border-[#D5D5D5] hover:text-[#111111]"
+              }`}
+            >
+              <span>Combo Games</span>
+              {comboCollection.length > 0 && (
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${isBundleVal ? "bg-[#B50000] text-white" : "bg-white border border-[#E5E5E5] text-[#333333]"}`}>
+                  {comboCollection.length}
+                </span>
+              )}
+            </button>
             {!loading && !error && (
-              <span>{totalGamesCount} {totalGamesCount === 1 ? "game" : "games"} available</span>
+              <span className="text-[#777777] text-xs uppercase tracking-wider font-bold hidden xl:inline-block ml-2">
+                {totalGamesCount} {totalGamesCount === 1 ? "game" : "games"} available
+              </span>
             )}
           </div>
         </div>
@@ -670,7 +769,7 @@ const Games = () => {
         {renderDesktopCategories()}
 
         {/* SEARCH AND FILTERS TOOLBAR (DESKTOP) */}
-        <div className="hidden md:flex items-center justify-between gap-4 mb-6 bg-[#0D0D0D] border border-white/8 rounded-xl p-3 h-14">
+        <div className="hidden md:flex items-center justify-between gap-4 mb-8 bg-[#0D0D0D] border border-white/8 rounded-xl p-3 h-14">
           {/* Search form */}
           <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-[450px]">
             <Search className="absolute left-4 top-2.5 w-4 h-4 text-gray-500" />
@@ -679,7 +778,7 @@ const Games = () => {
               placeholder="Search games..."
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
-              className="w-full bg-[#141414] border border-white/8 rounded-lg pl-10 pr-8 py-2 text-xs text-white focus:border-[#E10600] outline-none transition-all duration-150 focus:ring-1 focus:ring-[#E10600]/30"
+              className="w-full bg-white border border-[#E5E5E5] rounded-lg pl-10 pr-8 py-2 text-xs text-[#111111] placeholder-[#888888] focus:border-[#E00000] outline-none transition-colors duration-150"
             />
             {localSearch && (
               <button 
@@ -774,7 +873,7 @@ const Games = () => {
         </div>
 
         {/* MOBILE CONTROLS */}
-        <div className="flex flex-col gap-3 md:hidden mb-6">
+        <div className="flex flex-col gap-3 md:hidden mb-8">
           {/* Prominent Full-Width Search */}
           <form onSubmit={handleSearchSubmit} className="relative w-full">
             <Search className="absolute left-3.5 top-3 w-4 h-4 text-gray-500" />
@@ -783,7 +882,7 @@ const Games = () => {
               placeholder="Search games..."
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
-              className="w-full bg-[#141414] border border-white/8 rounded-xl pl-10 pr-8 py-2.5 text-xs text-white focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600]/30 outline-none"
+              className="w-full bg-white border border-[#E5E5E5] rounded-xl pl-10 pr-8 py-2.5 text-xs text-[#111111] placeholder-[#888888] focus:border-[#E00000] outline-none transition-colors"
             />
             {localSearch && (
               <button 
@@ -802,12 +901,18 @@ const Games = () => {
 
           {/* Filters & Sorting Bottom Sheet Trigger */}
           <button
+            type="button"
             onClick={() => setFilterDrawerOpen(true)}
-            className="w-full flex items-center justify-center gap-2 bg-[#0D0D0D] border border-white/8 hover:bg-[#141414] text-white rounded-xl py-3 px-4 font-bold text-xs uppercase tracking-wider transition active:scale-[0.97]"
+            className="w-full flex items-center justify-center gap-2 bg-white hover:bg-[#FAFAFA] border border-[#E5E5E5] text-[#111111] rounded-xl py-3 px-4 font-semibold text-xs shadow-xs transition active:scale-[0.98] min-h-[44px]"
             aria-label="Open filter sheet"
           >
-            <SlidersHorizontal className="w-4 h-4 text-[#E10600]" />
-            Filters & Sorting {activeFilterCount > 0 && `(${activeFilterCount})`}
+            <SlidersHorizontal className="w-4 h-4 text-[#E00000]" />
+            <span>Filters &amp; Sorting</span>
+            {activeFilterCount > 0 && (
+              <span className="bg-[#E00000] text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">
+                {activeFilterCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -862,13 +967,100 @@ const Games = () => {
           </div>
         )}
 
+        {/* FEATURED COLLECTIONS ON DEFAULT CATALOG LANDING */}
+        {isCatalogLanding && (comboCollection.length > 0 || latestCollection.length > 0) && (
+          <div className="flex flex-col gap-12 sm:gap-14 mb-12 sm:mb-14">
+            {/* COMBO GAMES SECTION */}
+            {comboCollection.length > 0 && (
+              <section className="pt-2">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+                  <div>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-tight text-[#111111]">
+                      Combo <span className="text-[#E10600]">Games</span>
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#666666] mt-1">
+                      Save more with multi-game Steam account bundles.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterChange({ is_bundle: "true", is_new: "", page: "0" })}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#555555] hover:text-[#111111] transition self-start sm:self-auto"
+                  >
+                    <span>Explore Combo Store</span>
+                    <ChevronRight className="w-4 h-4 text-[#E10600]" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                  {comboCollection.slice(0, 4).map((game) => (
+                    <GameCard key={`combo-${game.id}`} game={game} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* LATEST GAMES SECTION */}
+            {latestCollection.length > 0 && (
+              <section className={comboCollection.length > 0 ? "pt-10 border-t border-[#E5E5E5]" : "pt-2"}>
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+                  <div>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-tight text-[#111111]">
+                      Latest <span className="text-[#E10600]">Games</span>
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#666666] mt-1">
+                      Newly added PC releases ready for instant checkout.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterChange({ is_new: "true", is_bundle: "", page: "0" })}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#555555] hover:text-[#111111] transition self-start sm:self-auto"
+                  >
+                    <span>View All Latest ({latestCollection.length})</span>
+                    <ChevronRight className="w-4 h-4 text-[#E10600]" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                  {latestCollection.slice(0, 4).map((game) => (
+                    <GameCard key={`latest-${game.id}`} game={game} />
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
         {/* GRID OF PAGINATED GAMES */}
         {!loading && !error && paginatedGames.length > 0 && (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 mb-16">
-            {paginatedGames.map((game) => (
-              <GameCard key={game.id} game={game} />
-            ))}
-          </div>
+          <section
+            className={
+              isCatalogLanding
+                ? "pt-10 border-t border-[#E5E5E5] mb-16"
+                : "mb-16"
+            }
+          >
+            {isCatalogLanding && (
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-7">
+                <div>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-tight text-[#111111]">
+                    Browse All <span className="text-[#E10600]">PC Games</span>
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#666666] mt-1">
+                    Explore every title available in our store catalog.
+                  </p>
+                </div>
+                <span className="text-xs font-bold uppercase tracking-wider text-[#777777]">
+                  {totalGamesCount} {totalGamesCount === 1 ? "title" : "titles"}
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+              {paginatedGames.map((game) => (
+                <GameCard key={game.id} game={game} />
+              ))}
+            </div>
+          </section>
         )}
 
         {/* EMPTY STATE */}
@@ -940,159 +1132,245 @@ const Games = () => {
       </div>
 
       {/* MOBILE BOTTOM SHEET DRAWER */}
-      {filterDrawerOpen && (
-        <>
-          {/* Backdrop */}
-          <div
-            className="fixed inset-0 z-40 bg-black/80 backdrop-blur-sm transition-opacity md:hidden"
-            onClick={() => setFilterDrawerOpen(false)}
-          />
-          {/* Sheet Content */}
-          <div className="fixed bottom-0 left-0 right-0 z-50 w-full max-h-[85vh] bg-white border-t border-[#E5E5E5] rounded-t-3xl p-6 flex flex-col shadow-2xl overflow-y-auto md:hidden">
-            {/* Handle bar */}
-            <div className="mx-auto w-12 h-1 bg-[#E5E5E5] rounded-full mb-4 shrink-0" />
-            
-            <div className="flex justify-between items-center border-b border-[#E5E5E5] pb-3 mb-5 shrink-0">
-              <h3 className="text-base font-bold uppercase tracking-wider text-[#111111] flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-[#E10600]" /> Filters & Sorting
-              </h3>
-              <button onClick={() => setFilterDrawerOpen(false)} className="text-zinc-400 hover:text-[#111111] p-1" aria-label="Close filters">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {filterDrawerOpen && (() => {
+        const draftPriceKey = draftFilters.minSteamPrice === "1500" ? "aaa" : draftFilters.maxPrice;
+        const draftSteamVal = draftFilters.minSteamPrice !== "1500" ? draftFilters.minSteamPrice : "";
+        const draftCount = [
+          draftFilters.category,
+          draftFilters.platform,
+          draftFilters.maxPrice,
+          draftFilters.minSteamPrice,
+          draftFilters.sortBy,
+        ].filter(Boolean).length;
 
-            <div className="flex-1 overflow-y-auto space-y-5 pb-24 text-left">
-              {/* 1. Category */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] uppercase text-zinc-500 font-extrabold tracking-widest">Category</label>
-                <select
-                  value={getSelectedCategoryId()}
-                  onChange={(e) => handleFilterChange("category", e.target.value)}
-                  className={`w-full bg-[#141414] border rounded-xl p-3 text-xs text-white outline-none cursor-pointer transition ${
-                    categoryVal ? "border-[#E10600]" : "border-white/8"
-                  }`}
-                  aria-label="Select Category"
-                >
-                  <option value="">All Categories</option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>{cat.name}</option>
-                  ))}
-                </select>
+        const sortOptions = [
+          { value: "", label: "Recommended" },
+          { value: "price_asc", label: "Price: Low to High" },
+          { value: "price_desc", label: "Price: High to Low" },
+          { value: "newest", label: "Newest First" },
+          { value: "discount", label: "Highest Discount" },
+        ];
+
+        const priceOptions = [
+          { value: "", label: "All Prices" },
+          { value: "49", label: "Under ₹49" },
+          { value: "99", label: "Under ₹99" },
+          { value: "199", label: "Under ₹199" },
+          { value: "aaa", label: "AAA Deals (₹1500+ Value)" },
+        ];
+
+        const steamValueOptions = [
+          { value: "", label: "Any Value" },
+          { value: "500", label: "₹500+" },
+          { value: "1000", label: "₹1000+" },
+          { value: "2000", label: "₹2000+" },
+        ];
+
+        const pillClass = (selected) =>
+          `px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer select-none ${
+            selected
+              ? "bg-zinc-900 border-zinc-900 text-white shadow-xs"
+              : "bg-[#F7F7F7] border-[#E5E5E5] text-[#333333] hover:bg-[#EFEFEF] hover:border-[#D4D4D4]"
+          }`;
+
+        return (
+          <>
+            {/* Backdrop */}
+            <div
+              className="fixed inset-0 z-[55] bg-black/50 backdrop-blur-[2px] transition-opacity md:hidden"
+              onClick={() => setFilterDrawerOpen(false)}
+            />
+            {/* Sheet Content */}
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Filters and Sorting"
+              className="fixed bottom-0 left-0 right-0 z-[60] w-full max-h-[88vh] bg-white border-t border-[#E5E5E5] rounded-t-3xl flex flex-col shadow-2xl overflow-hidden md:hidden"
+            >
+              {/* Header */}
+              <div className="px-5 pt-3 pb-4 border-b border-[#EEEEEE] shrink-0">
+                <div className="mx-auto w-10 h-1 bg-[#DCDCDC] rounded-full mb-3.5" />
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-base font-bold tracking-tight text-[#111111] flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-[#E00000]" />
+                    <span>Filters &amp; Sorting</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setFilterDrawerOpen(false)}
+                    className="w-8 h-8 rounded-full bg-[#F5F5F5] hover:bg-[#EAEAEA] text-[#555555] hover:text-[#111111] flex items-center justify-center transition"
+                    aria-label="Close filters"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              {/* 2. Platform */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] uppercase text-zinc-500 font-extrabold tracking-widest">Platform</label>
-                <select
-                  value={platformVal}
-                  onChange={(e) => handleFilterChange("platform", e.target.value)}
-                  className={`w-full bg-[#141414] border rounded-xl p-3 text-xs text-white outline-none cursor-pointer transition ${
-                    platformVal ? "border-[#E10600]" : "border-white/8"
-                  }`}
-                  aria-label="Select Platform"
-                >
-                  <option value="">All Platforms</option>
-                  {platformsList.map((plat) => (
-                    <option key={plat} value={plat}>{plat}</option>
-                  ))}
-                </select>
+              {/* Scrollable Filter Body */}
+              <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 flex flex-col gap-6 text-left">
+                {/* 1. Sort Option */}
+                <div className="flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-[#111111]">Sort By</span>
+                  <div className="flex flex-wrap gap-2">
+                    {sortOptions.map((opt) => (
+                      <button
+                        key={opt.value || "recommended"}
+                        type="button"
+                        onClick={() => setDraftFilters((prev) => ({ ...prev, sortBy: opt.value }))}
+                        className={pillClass(draftFilters.sortBy === opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 2. Price Limit */}
+                <div className="border-t border-[#F2F2F2] pt-5 flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-[#111111]">Price Limit</span>
+                  <div className="flex flex-wrap gap-2">
+                    {priceOptions.map((opt) => (
+                      <button
+                        key={opt.value || "all-prices"}
+                        type="button"
+                        onClick={() => {
+                          if (opt.value === "aaa") {
+                            setDraftFilters((prev) => ({ ...prev, maxPrice: "", minSteamPrice: "1500" }));
+                          } else if (opt.value) {
+                            setDraftFilters((prev) => ({ ...prev, minSteamPrice: "", maxPrice: opt.value }));
+                          } else {
+                            setDraftFilters((prev) => ({ ...prev, minSteamPrice: "", maxPrice: "" }));
+                          }
+                        }}
+                        className={pillClass(draftPriceKey === opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 3. Steam Value */}
+                <div className="border-t border-[#F2F2F2] pt-5 flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-[#111111]">Steam Value</span>
+                  <div className="flex flex-wrap gap-2">
+                    {steamValueOptions.map((opt) => (
+                      <button
+                        key={opt.value || "any-steam"}
+                        type="button"
+                        onClick={() =>
+                          setDraftFilters((prev) => ({ ...prev, maxPrice: "", minSteamPrice: opt.value }))
+                        }
+                        className={pillClass(draftSteamVal === opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 4. Platform */}
+                <div className="border-t border-[#F2F2F2] pt-5 flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-[#111111]">Platform</span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDraftFilters((prev) => ({ ...prev, platform: "" }))}
+                      className={pillClass(draftFilters.platform === "")}
+                    >
+                      All Platforms
+                    </button>
+                    {platformsList.map((plat) => (
+                      <button
+                        key={plat}
+                        type="button"
+                        onClick={() =>
+                          setDraftFilters((prev) => ({
+                            ...prev,
+                            platform: prev.platform === plat ? "" : plat
+                          }))
+                        }
+                        className={pillClass(draftFilters.platform === plat)}
+                      >
+                        {plat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 5. Category */}
+                <div className="border-t border-[#F2F2F2] pt-5 flex flex-col gap-2.5">
+                  <span className="text-xs font-bold text-[#111111]">Category</span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDraftFilters((prev) => ({ ...prev, category: "" }))}
+                      className={pillClass(draftFilters.category === "")}
+                    >
+                      All Categories
+                    </button>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() =>
+                          setDraftFilters((prev) => ({
+                            ...prev,
+                            category: String(prev.category) === String(cat.id) ? "" : String(cat.id)
+                          }))
+                        }
+                        className={pillClass(String(draftFilters.category) === String(cat.id))}
+                      >
+                        {cat.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
-              {/* 3. Price Limit */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] uppercase text-zinc-500 font-extrabold tracking-widest">Price Limit</label>
-                <select
-                  value={minSteamPriceVal === "1500" ? "aaa" : maxPriceVal}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === "aaa") {
-                      handleFilterChange({ maxPrice: "", minSteamPrice: "1500" });
-                    } else if (val) {
-                      handleFilterChange({ minSteamPrice: "", maxPrice: val });
-                    } else {
-                      handleFilterChange({ minSteamPrice: "", maxPrice: "" });
-                    }
+              {/* Footer Action Buttons (never overlaps content) */}
+              <div className="bg-white border-t border-[#EEEEEE] px-5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] flex gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftFilters({
+                      category: "",
+                      platform: "",
+                      maxPrice: "",
+                      minSteamPrice: "",
+                      sortBy: ""
+                    });
+                    handleResetFilters();
+                    setFilterDrawerOpen(false);
                   }}
-                  className={`w-full bg-[#141414] border rounded-xl p-3 text-xs text-white outline-none cursor-pointer transition ${
-                    maxPriceVal || minSteamPriceVal === "1500" ? "border-[#E10600]" : "border-white/8"
-                  }`}
-                  aria-label="Select Price Limit"
+                  className="flex-1 bg-white border border-[#E5E5E5] text-[#444444] hover:text-[#111111] hover:bg-[#F5F5F5] py-2.5 rounded-xl font-semibold text-sm transition min-h-[44px]"
+                  aria-label="Clear all filters"
                 >
-                  <option value="">All Prices</option>
-                  <option value="49">Under ₹49</option>
-                  <option value="99">Under ₹99</option>
-                  <option value="199">Under ₹199</option>
-                  <option value="aaa">AAA Deals (Steam Price ₹1500+)</option>
-                </select>
-              </div>
-
-              {/* 4. Steam Value Filter */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] uppercase text-zinc-500 font-extrabold tracking-widest">Steam Value</label>
-                <select
-                  value={minSteamPriceVal !== "1500" ? minSteamPriceVal : ""}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    handleFilterChange({ maxPrice: "", minSteamPrice: val });
+                  Clear All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleFilterChange({
+                      search: localSearch,
+                      category: draftFilters.category,
+                      platform: draftFilters.platform,
+                      maxPrice: draftFilters.maxPrice,
+                      minSteamPrice: draftFilters.minSteamPrice,
+                      sortBy: draftFilters.sortBy,
+                    });
+                    setFilterDrawerOpen(false);
                   }}
-                  className={`w-full bg-[#141414] border rounded-xl p-3 text-xs text-white outline-none cursor-pointer transition ${
-                    minSteamPriceVal && minSteamPriceVal !== "1500" ? "border-[#E10600]" : "border-white/8"
-                  }`}
-                  aria-label="Select Steam Value"
+                  className="flex-1 bg-[#E00000] hover:bg-[#C80000] text-white py-2.5 rounded-xl font-bold text-sm transition min-h-[44px]"
+                  aria-label="Apply filters"
                 >
-                  <option value="">All Steam Values</option>
-                  <option value="500">₹500+</option>
-                  <option value="1000">₹1000+</option>
-                  <option value="2000">₹2000+</option>
-                </select>
-              </div>
-
-              {/* 5. Sort Option */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] uppercase text-zinc-500 font-extrabold tracking-widest">Sort Option</label>
-                <select
-                  value={sortByVal}
-                  onChange={(e) => handleFilterChange("sortBy", e.target.value)}
-                  className={`w-full bg-[#141414] border rounded-xl p-3 text-xs text-white font-bold outline-none cursor-pointer transition ${
-                    sortByVal ? "border-[#E10600]" : "border-white/8"
-                  }`}
-                  aria-label="Select Sort Option"
-                >
-                  <option value="">Recommended</option>
-                  <option value="price_asc">Price: Low to High</option>
-                  <option value="price_desc">Price: High to Low</option>
-                  <option value="newest">Newest First</option>
-                  <option value="discount">Highest Discount</option>
-                </select>
+                  {draftCount > 0 ? `Apply Filters (${draftCount})` : "Apply Filters"}
+                </button>
               </div>
             </div>
-
-            {/* Sticky action buttons at the bottom of sheet content */}
-            <div className="absolute bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-[#E5E5E5] p-4 flex gap-3 z-20 shrink-0">
-              <button
-                onClick={() => {
-                  handleResetFilters();
-                  setFilterDrawerOpen(false);
-                }}
-                className="flex-1 bg-white border border-[#E5E5E5] text-[#555555] hover:text-[#111111] hover:bg-[#F5F5F5] py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition min-h-[44px]"
-                aria-label="Clear all filters"
-              >
-                Clear All
-              </button>
-              <button
-                onClick={() => {
-                  handleFilterChange("search", localSearch);
-                  setFilterDrawerOpen(false);
-                }}
-                className="flex-1 bg-[#E10600] hover:bg-[#ff1a13] text-white py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition min-h-[44px]"
-                aria-label="Apply filters"
-              >
-                Apply Filters
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+          </>
+        );
+      })()}
     </div>
   );
 };
