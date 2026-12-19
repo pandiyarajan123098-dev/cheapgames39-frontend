@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import { useSearchParams } from "react-router-dom";
-import { cachedGet, BACKEND_URL as API } from "../utils/apiCache";
+import { cachedGet, resilientGet, BACKEND_URL as API } from "../utils/apiCache";
 import { 
   MagnifyingGlass as Search, 
   CaretLeft as ChevronLeft, 
@@ -139,7 +139,7 @@ const Games = () => {
       try {
         setLoading(true);
         setError("");
-        const res = await axios.get(`${API}/api/games`, {
+        const res = await resilientGet(`${API}/api/games`, {
           params: {
             page: pageVal,
             limit: LIMIT,

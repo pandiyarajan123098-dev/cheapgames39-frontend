@@ -505,8 +505,8 @@ const Home = () => {
             onAction={() => navigate("/games?is_new=true")}
           />
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            {latestGames.map(game => (
-              <GameCard key={game.id} game={game} />
+            {latestGames.map((game, idx) => (
+              <GameCard key={game.id} game={game} priority={idx < 5} />
             ))}
           </div>
         </div>

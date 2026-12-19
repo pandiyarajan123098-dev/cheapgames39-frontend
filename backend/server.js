@@ -739,9 +739,12 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
     }
 
     // Parallelize banner category, unlocked platform lookups, and purchase metrics
+    const cachedBannerCats = getCache("categories:banners");
     const cachedUnlocked = include_locked !== "true" ? getCache("platforms:unlocked") : null;
     const [bannerCatsRes, unlockedPlatsRes, purchaseMetrics] = await Promise.all([
-      supabase.from("categories").select("id").in("name", ["Banners", "Promo Banners"]),
+      cachedBannerCats
+        ? Promise.resolve({ data: cachedBannerCats, error: null })
+        : supabase.from("categories").select("id").in("name", ["Banners", "Promo Banners"]),
       include_locked !== "true" && !cachedUnlocked
         ? supabase.from("platforms").select("*").eq("is_active", true).eq("is_locked", false)
         : Promise.resolve({ data: cachedUnlocked, error: null }),
@@ -751,6 +754,9 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
     if (bannerCatsRes.error) throw bannerCatsRes.error;
     if (unlockedPlatsRes.error) throw unlockedPlatsRes.error;
 
+    if (!cachedBannerCats && Array.isArray(bannerCatsRes.data)) {
+      setCache("categories:banners", bannerCatsRes.data, CACHE_DURATION);
+    }
     if (include_locked !== "true" && !cachedUnlocked && Array.isArray(unlockedPlatsRes.data) && unlockedPlatsRes.data.length > 0) {
       setCache("platforms:unlocked", unlockedPlatsRes.data, CACHE_DURATION);
     }
@@ -767,7 +773,7 @@ app.get("/api/games", publicReadLimiter, async (req, res) => {
     const limitVal = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, parsedLimit)) : 12;
 
     const selectClause = isSummaryMode
-      ? `id, title, price, steam_price, image_url, category_id, platform, platform_id, is_new, is_bundle, in_stock, display_order, created_at, description, categories(name), platforms(id, name, slug, account_type_label, is_locked)`
+      ? `id, title, price, steam_price, image_url, category_id, platform, platform_id, is_new, is_bundle, in_stock, display_order, created_at, categories(name), platforms(id, name, slug, account_type_label, is_locked)`
       : `*, categories(name), platforms(*)`;
 
     let query = supabase.from("games").select(selectClause, isPaginated ? { count: "exact" } : {});
@@ -1084,6 +1090,7 @@ if (existing) {
 
     if (error) throw error;
 
+    clearCache("reviews");
     res.status(201).json({ success: true });
   } catch (err) {
     console.error("Wishlist insert error:", err.message);
@@ -1120,26 +1127,33 @@ app.delete("/api/wishlist/:gameId", wishlistMutationLimiter, verifyUser, async (
 /* ================= STORE REVIEWS SUMMARY ENDPOINT ================= */
 app.get("/api/reviews/summary", publicReadLimiter, async (req, res) => {
   try {
+    const cachedSummary = getCache("reviews:summary");
+    if (cachedSummary) {
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      return res.status(200).json(cachedSummary);
+    }
+
     const { data: reviews, error: reviewErr } = await supabase
       .from("reviews")
       .select("id, game_id, user_id, rating, comment, status, created_at")
+      .or("status.eq.approved,status.is.null")
       .order("created_at", { ascending: false });
 
     if (reviewErr) throw reviewErr;
 
-    const visibleReviews = (reviews || []).filter(
-      (r) => r.status === "approved" || r.status === null || r.status === undefined
-    );
+    const visibleReviews = reviews || [];
 
     const totalReviews = visibleReviews.length;
     if (totalReviews === 0) {
-      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
-      return res.status(200).json({
+      const emptySummary = {
         averageRating: 0,
         totalReviews: 0,
         distribution: [0, 0, 0, 0, 0],
         recentReviews: [],
-      });
+      };
+      setCache("reviews:summary", emptySummary, CACHE_DURATION);
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      return res.status(200).json(emptySummary);
     }
 
     const distribution = [0, 0, 0, 0, 0];
@@ -1184,13 +1198,15 @@ app.get("/api/reviews/summary", publicReadLimiter, async (req, res) => {
       },
     }));
 
-    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
-    res.status(200).json({
+    const summaryPayload = {
       averageRating,
       totalReviews,
       distribution,
       recentReviews,
-    });
+    };
+    setCache("reviews:summary", summaryPayload, CACHE_DURATION);
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    res.status(200).json(summaryPayload);
   } catch (err) {
     console.error("Reviews summary fetch error:", err.message);
     res.status(500).json({ error: "Failed to fetch reviews summary" });
@@ -1474,6 +1490,7 @@ app.post("/api/reviews", reviewLimiter, verifyUser, async (req, res) => {
 
     if (error) throw error;
 
+    clearCache("reviews");
     res.status(201).json({ success: true });
   } catch (err) {
     console.error("Review insert error:", err.message);
@@ -2574,6 +2591,7 @@ app.put("/api/admin/reviews/:id/status", verifyUser, verifyAdmin, async (req, re
       console.error("Failed to log review update audit:", logErr.message);
     }
 
+    clearCache("reviews");
     res.status(200).json(data);
   } catch (err) {
     console.error("Admin review status update error:", err.message);
@@ -2617,6 +2635,7 @@ app.delete("/api/admin/reviews/:id", verifyUser, verifyAdmin, async (req, res) =
       console.error("Failed to log review deletion audit:", logErr.message);
     }
 
+    clearCache("reviews");
     res.status(200).json({ success: true });
   } catch (err) {
     console.error("Admin review delete error:", err.message);
