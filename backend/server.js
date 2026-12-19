@@ -199,11 +199,13 @@ const clearCache = (prefixOrKey) => {
 const allowedOrigins = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
+  "https://cheapgames39.shop",
+  "https://www.cheapgames39.shop",
   "https://cheapgames39store.shop",
   "https://www.cheapgames39store.shop"
 ];
 if (process.env.CORS_ORIGINS) {
-  const envOrigins = process.env.CORS_ORIGINS.split(",").map(o => o.trim());
+  const envOrigins = process.env.CORS_ORIGINS.split(",").map(o => o.trim().replace(/\/+$/, ""));
   envOrigins.forEach(o => {
     if (o && !allowedOrigins.includes(o)) {
       allowedOrigins.push(o);

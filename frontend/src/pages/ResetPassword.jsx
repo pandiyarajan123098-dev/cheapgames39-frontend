@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { toast } from "sonner";
@@ -10,7 +10,7 @@ import {
   Warning as AlertCircle,
   ArrowLeft,
 } from "@phosphor-icons/react";
-import AuthLayout from "../components/AuthLayout";
+import AuthLayout, { AuthCard } from "../components/AuthLayout";
 
 const inputCls =
   "w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-11 pr-12 text-sm text-[#111111] placeholder-[#BBBBBB] focus:outline-none focus:border-[#E00000] transition";
@@ -21,8 +21,70 @@ export default function ResetPassword() {
   const [showPassword, setShowPass]       = useState(false);
   const [showConfirm, setShowConfirm]     = useState(false);
   const [loading, setLoading]             = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [linkError, setLinkError]         = useState("");
   const [error, setError]                 = useState("");
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const urlErr =
+      searchParams.get("error_description") ||
+      hashParams.get("error_description") ||
+      searchParams.get("error") ||
+      hashParams.get("error");
+
+    if (urlErr) {
+      setLinkError("This password reset link is invalid, expired, or has already been used. Please request a new one.");
+      setCheckingSession(false);
+      return () => { active = false; };
+    }
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === "PASSWORD_RECOVERY" || (session && (event === "SIGNED_IN" || event === "INITIAL_SESSION"))) {
+        setLinkError("");
+        setCheckingSession(false);
+      }
+    });
+
+    const verifySession = async () => {
+      const tokenHash = searchParams.get("token_hash");
+      const linkType = searchParams.get("type");
+      if (tokenHash && linkType === "recovery") {
+        await supabase.auth.verifyOtp({ token_hash: tokenHash, type: "recovery" }).catch(() => {});
+      }
+
+      const hasUrlToken =
+        searchParams.has("code") ||
+        Boolean(tokenHash) ||
+        hashParams.has("access_token") ||
+        hashParams.get("type") === "recovery";
+
+      // Allow Supabase URL/hash session detection a moment to finish
+      if (hasUrlToken) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!active) return;
+
+      if (!session) {
+        setLinkError("This password reset link is invalid, expired, or has already been used. Please request a new one.");
+      }
+      setCheckingSession(false);
+    };
+
+    verifySession();
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
 
   const handleUpdate = async (e) => {
     e.preventDefault();
@@ -45,13 +107,55 @@ export default function ResetPassword() {
     setLoading(false);
 
     if (supaErr) {
-      setError(supaErr.message || "Unable to update password. Please try again.");
-      toast.error(supaErr.message);
+      const msg = supaErr.message || "Unable to update password. Please try again.";
+      if (msg.toLowerCase().includes("session") || msg.toLowerCase().includes("expired")) {
+        setLinkError("Your recovery session has expired. Please request a new password reset link.");
+      } else {
+        setError(msg);
+      }
+      toast.error(msg);
     } else {
-      toast.success("Password updated successfully!");
+      await supabase.auth.signOut().catch(() => {});
+      toast.success("Password updated successfully! Please sign in.");
       navigate("/login");
     }
   };
+
+  if (checkingSession) {
+    return (
+      <AuthLayout>
+        <AuthCard title="Verifying Link" subtitle="Checking your password reset session…">
+          <div className="flex justify-center py-6">
+            <div className="w-8 h-8 rounded-full border-[3px] border-[#E5E5E5] border-t-[#E00000] animate-spin" />
+          </div>
+        </AuthCard>
+      </AuthLayout>
+    );
+  }
+
+  if (linkError) {
+    return (
+      <AuthLayout>
+        <AuthCard title="Invalid or Expired Link" error={linkError}>
+          <div className="flex flex-col gap-3">
+            <Link
+              to="/forgot-password"
+              className="w-full h-12 bg-[#E00000] hover:bg-[#CC0000] text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center"
+            >
+              Request New Reset Link
+            </Link>
+            <Link
+              to="/login"
+              className="w-full h-11 bg-[#F7F7F7] hover:bg-[#EFEFEF] border border-[#E5E5E5] text-[#333333] rounded-xl text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5"
+            >
+              <ArrowLeft weight="bold" className="w-3.5 h-3.5" />
+              <span>Back to Sign In</span>
+            </Link>
+          </div>
+        </AuthCard>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout>
