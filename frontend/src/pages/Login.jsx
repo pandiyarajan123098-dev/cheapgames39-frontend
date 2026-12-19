@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import axios from 'axios';
+import ReCAPTCHA from 'react-google-recaptcha';
 import { useAuth } from '../context/AuthContext';
+import { API_URL as API } from '../utils/apiCache';
 import { toast } from 'sonner';
 import {
   Eye,
@@ -12,13 +15,19 @@ import {
 } from "@phosphor-icons/react";
 import AuthLayout, { AuthCard, AUTH_INPUT_CLASS } from '../components/AuthLayout';
 
+const recaptchaSiteKey =
+  process.env.REACT_APP_RECAPTCHA_SITE_KEY ||
+  "6LeIxAcTAAAAAJcZVRqyCQupg8m73n3VB13sg8g3";
+
 const Login = () => {
   const { login, user, loading: authLoading, authError, clearAuthError } = useAuth();
   const navigate = useNavigate();
+  const recaptchaRef = useRef(null);
 
   const [formData, setFormData]     = useState({ email: '', password: '' });
   const [loading, setLoading]       = useState(false);
   const [showPassword, setShowPass] = useState(false);
+  const [captchaToken, setCaptcha]  = useState(null);
   const [error, setError]           = useState('');
 
   useEffect(() => {
@@ -46,16 +55,29 @@ const Login = () => {
       return;
     }
 
-    // reCAPTCHA verification temporarily disabled
+    if (!captchaToken) {
+      setError('Please complete the verification check.');
+      toast.error("Please complete the verification check.");
+      return;
+    }
+
     setLoading(true);
     try {
+      const verifyRes = await axios.post(`${API}/verify-captcha`, { token: captchaToken });
+      if (!verifyRes.data?.success) {
+        throw new Error("Captcha verification failed. Please try again.");
+      }
+
       await login(cleanEmail, formData.password);
       toast.success("Welcome back!");
       setTimeout(() => navigate("/"), 800);
     } catch (err) {
       const errMsg = err.response?.data?.error || err.message || "Invalid email or password";
-      setError("Invalid email or password. Please check your details and try again.");
+      const isCaptchaOrServerErr = errMsg.toLowerCase().includes("captcha") || (err.response?.status >= 500);
+      setError(isCaptchaOrServerErr ? errMsg : "Invalid email or password. Please check your details and try again.");
       toast.error(errMsg);
+      setCaptcha(null);
+      recaptchaRef.current?.reset();
     } finally {
       setLoading(false);
     }
@@ -80,10 +102,10 @@ const Login = () => {
             >
               Email Address
             </label>
-            <div className="relative">
+            <div className="relative group">
               <EnvelopeSimple
-                weight="regular"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
+                weight="duotone"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none"
               />
               <input
                 id="login-email"
@@ -117,10 +139,10 @@ const Login = () => {
                 Forgot password?
               </Link>
             </div>
-            <div className="relative">
+            <div className="relative group">
               <LockSimple
-                weight="regular"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
+                weight="duotone"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none"
               />
               <input
                 id="login-password"
@@ -142,13 +164,24 @@ const Login = () => {
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 text-[#777777] hover:text-[#111111] rounded-lg transition flex items-center justify-center"
               >
                 {showPassword
-                  ? <EyeOff weight="regular" className="w-4 h-4" />
-                  : <Eye weight="regular" className="w-4 h-4" />}
+                  ? <EyeOff weight="duotone" className="w-4 h-4" />
+                  : <Eye weight="duotone" className="w-4 h-4" />}
               </button>
             </div>
           </div>
 
-          {/* reCAPTCHA temporarily disabled */}
+          {/* reCAPTCHA */}
+          <div className="flex justify-center pt-1">
+            <ReCAPTCHA
+              ref={recaptchaRef}
+              sitekey={recaptchaSiteKey}
+              onChange={(token) => {
+                setCaptcha(token);
+                if (error) setError('');
+              }}
+              onExpired={() => setCaptcha(null)}
+            />
+          </div>
 
           {/* Sign in button */}
           <button

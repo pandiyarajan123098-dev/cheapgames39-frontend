@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Link } from "react-router-dom";
+import axios from "axios";
+import ReCAPTCHA from "react-google-recaptcha";
 import { supabase } from "../lib/supabase";
+import { API_URL as API } from "../utils/apiCache";
 import { toast } from "sonner";
 import {
   Envelope as EnvelopeSimple,
@@ -10,10 +13,16 @@ import {
 } from "@phosphor-icons/react";
 import AuthLayout, { AuthCard, AUTH_INPUT_CLASS } from "../components/AuthLayout";
 
+const recaptchaSiteKey =
+  process.env.REACT_APP_RECAPTCHA_SITE_KEY ||
+  "6LeIxAcTAAAAAJcZVRqyCQupg8m73n3VB13sg8g3";
+
 export default function ForgotPassword() {
+  const recaptchaRef = useRef(null);
   const [email, setEmail]         = useState("");
   const [loading, setLoading]     = useState(false);
   const [sent, setSent]           = useState(false);
+  const [captchaToken, setCaptcha] = useState(null);
   const [error, setError]         = useState("");
 
   const handleReset = async (e) => {
@@ -26,9 +35,19 @@ export default function ForgotPassword() {
       return;
     }
 
-    // reCAPTCHA verification temporarily disabled
+    if (!captchaToken) {
+      setError("Please complete the verification check.");
+      toast.error("Please complete the verification check.");
+      return;
+    }
+
     setLoading(true);
     try {
+      const verifyRes = await axios.post(`${API}/verify-captcha`, { token: captchaToken });
+      if (!verifyRes.data?.success) {
+        throw new Error("Captcha verification failed. Please try again.");
+      }
+
       const { error: supaErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: `${window.location.origin}/reset-password`,
       });
@@ -36,6 +55,8 @@ export default function ForgotPassword() {
       if (supaErr) {
         setError("Unable to send reset link. Please try again.");
         toast.error("Unable to send reset link. Please try again.");
+        setCaptcha(null);
+        recaptchaRef.current?.reset();
       } else {
         setSent(true);
         toast.success("Password reset link sent. Check your email.");
@@ -44,6 +65,8 @@ export default function ForgotPassword() {
       const errMsg = err.response?.data?.error || err.message || "Unable to send reset link. Please try again.";
       setError(errMsg);
       toast.error(errMsg);
+      setCaptcha(null);
+      recaptchaRef.current?.reset();
     } finally {
       setLoading(false);
     }
@@ -66,10 +89,10 @@ export default function ForgotPassword() {
                 >
                   Email Address
                 </label>
-                <div className="relative">
+                <div className="relative group">
                   <EnvelopeSimple
-                    weight="regular"
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
+                    weight="duotone"
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none"
                   />
                   <input
                     id="reset-email"
@@ -87,7 +110,18 @@ export default function ForgotPassword() {
                 </div>
               </div>
 
-              {/* reCAPTCHA temporarily disabled */}
+              {/* reCAPTCHA */}
+              <div className="flex justify-center pt-1">
+                <ReCAPTCHA
+                  ref={recaptchaRef}
+                  sitekey={recaptchaSiteKey}
+                  onChange={(token) => {
+                    setCaptcha(token);
+                    if (error) setError("");
+                  }}
+                  onExpired={() => setCaptcha(null)}
+                />
+              </div>
 
               {/* Send button */}
               <button

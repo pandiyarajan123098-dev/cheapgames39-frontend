@@ -23,7 +23,7 @@ const getStaggerDelay = () => {
   return delay;
 };
 
-export const GameCard = ({ game, onWishlistRemove }) => {
+export const GameCard = ({ game, onWishlistRemove, priority = false }) => {
   const navigate = useNavigate();
   const { addToCart } = useCart();
   const { user } = useAuth();
@@ -34,9 +34,12 @@ export const GameCard = ({ game, onWishlistRemove }) => {
   const [imgLoaded, setImgLoaded] = React.useState(false);
   const [imgFailed, setImgFailed] = React.useState(!game?.image_url);
   const cardRef = React.useRef(null);
+  const imgRef = React.useRef(null);
 
   React.useEffect(() => {
-    setImgLoaded(false);
+    const alreadyCached =
+      Boolean(imgRef.current?.complete) && (imgRef.current?.naturalWidth || 0) > 0;
+    setImgLoaded(alreadyCached);
     setImgFailed(!game?.image_url);
   }, [game?.image_url]);
 
@@ -176,10 +179,13 @@ export const GameCard = ({ game, onWishlistRemove }) => {
               <div className="absolute inset-0 bg-[#EFEFEF] animate-pulse" />
             )}
             <img
-              loading="lazy"
+              ref={imgRef}
+              loading={priority ? "eager" : "lazy"}
+              decoding="async"
+              fetchPriority={priority ? "high" : "auto"}
               src={imageUrl}
               alt={game?.title || "Game Cover"}
-              className={`cg39-game-card-image transition-opacity duration-200 ${imgLoaded ? "opacity-100" : "opacity-0"}`}
+              className="cg39-game-card-image"
               onLoad={() => setImgLoaded(true)}
               onError={() => setImgFailed(true)}
             />

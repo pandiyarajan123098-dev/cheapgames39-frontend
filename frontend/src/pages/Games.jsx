@@ -113,13 +113,6 @@ const Games = () => {
   });
   const [retryTrigger, setRetryTrigger] = useState(0);
 
-  // Sync inputs locally to avoid sluggish typing before committing to URL
-  const [localSearch, setLocalSearch] = useState(searchVal);
-
-  useEffect(() => {
-    setLocalSearch(searchVal);
-  }, [searchVal]);
-
   /* ================= FETCH CATEGORIES & PLATFORMS ONCE (CACHED) ================= */
   useEffect(() => {
     let active = true;
@@ -259,7 +252,6 @@ const Games = () => {
 
   const handleResetFilters = () => {
     setSearchParams({});
-    setLocalSearch("");
   };
 
   const getSelectedCategoryId = () => {
@@ -295,25 +287,6 @@ const Games = () => {
   // Pagination bounds
   const totalPages = Math.ceil(totalGamesCount / LIMIT);
   const paginatedGames = allGames;
-
-  // Debounce search input to prevent back-stack bloat and query lag
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      const currentSearch = searchParams.get("search") || "";
-      if (localSearch !== currentSearch) {
-        handleFilterChange("search", localSearch);
-      }
-    }, 400);
-
-    return () => clearTimeout(handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localSearch, searchParams]);
-
-  // Debounced input submit
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    handleFilterChange("search", localSearch);
-  };
 
   // Count active filters for badge
   const activeFilterCount = useMemo(() => {
@@ -766,32 +739,11 @@ const Games = () => {
         {/* Dynamic Categories list (Desktop) */}
         {renderDesktopCategories()}
 
-        {/* SEARCH AND FILTERS TOOLBAR (DESKTOP) */}
-        <div className="hidden md:flex items-center justify-between gap-4 mb-8 bg-[#0D0D0D] border border-white/8 rounded-xl p-3 h-14">
-          {/* Search form */}
-          <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-[450px]">
-            <Search className="absolute left-4 top-2.5 w-4 h-4 text-gray-500" />
-            <input
-              type="text"
-              placeholder="Search games..."
-              value={localSearch}
-              onChange={(e) => setLocalSearch(e.target.value)}
-              className="w-full bg-white border border-[#E5E5E5] rounded-lg pl-10 pr-8 py-2 text-xs text-[#111111] placeholder-[#888888] focus:border-[#E00000] outline-none transition-colors duration-150"
-            />
-            {localSearch && (
-              <button 
-                type="button"
-                onClick={() => {
-                  setLocalSearch("");
-                  handleFilterChange("search", "");
-                }}
-                className="absolute right-2.5 top-2.5 p-0.5 hover:bg-white/5 rounded-full text-gray-400"
-                aria-label="Clear search text"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </form>
+        {/* FILTERS TOOLBAR (DESKTOP — uses common header search bar) */}
+        <div className="hidden md:flex items-center justify-between gap-4 mb-8 bg-[#FAFAFA] border border-[#E5E5E5] rounded-xl p-3">
+          <span className="text-xs font-bold uppercase tracking-wider text-[#666666] pl-1">
+            Filter &amp; Sort
+          </span>
 
           <div className="flex items-center gap-3">
             {/* Platform Dropdown */}
@@ -870,33 +822,8 @@ const Games = () => {
           </div>
         </div>
 
-        {/* MOBILE CONTROLS */}
-        <div className="flex flex-col gap-3 md:hidden mb-8">
-          {/* Prominent Full-Width Search */}
-          <form onSubmit={handleSearchSubmit} className="relative w-full">
-            <Search className="absolute left-3.5 top-3 w-4 h-4 text-gray-500" />
-            <input
-              type="text"
-              placeholder="Search games..."
-              value={localSearch}
-              onChange={(e) => setLocalSearch(e.target.value)}
-              className="w-full bg-white border border-[#E5E5E5] rounded-xl pl-10 pr-8 py-2.5 text-xs text-[#111111] placeholder-[#888888] focus:border-[#E00000] outline-none transition-colors"
-            />
-            {localSearch && (
-              <button 
-                type="button"
-                onClick={() => {
-                  setLocalSearch("");
-                  handleFilterChange("search", "");
-                }}
-                className="absolute right-3.5 top-3 p-0.5"
-                aria-label="Clear search"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </form>
-
+        {/* MOBILE CONTROLS (uses common header search bar) */}
+        <div className="flex flex-col gap-3 md:hidden mb-6">
           {/* Filters & Sorting Bottom Sheet Trigger */}
           <button
             type="button"
@@ -1081,7 +1008,6 @@ const Games = () => {
               <button
                 onClick={() => {
                   setSearchParams({});
-                  setLocalSearch("");
                 }}
                 className="bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] px-6 py-3 rounded-xl font-bold uppercase text-xs tracking-wider transition text-[#111111] min-h-[44px]"
               >
@@ -1350,7 +1276,7 @@ const Games = () => {
                   type="button"
                   onClick={() => {
                     handleFilterChange({
-                      search: localSearch,
+                      search: searchVal,
                       category: draftFilters.category,
                       platform: draftFilters.platform,
                       maxPrice: draftFilters.maxPrice,

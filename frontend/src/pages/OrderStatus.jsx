@@ -10,6 +10,7 @@ import {
   Clock as Clock3,
   Warning as AlertTriangle,
   ArrowLeft,
+  Hash,
   Copy,
   Check,
   User,
@@ -230,8 +231,8 @@ const OrderStatus = () => {
         {showSearch && (
           <div className="max-w-lg mx-auto text-center py-8 sm:py-14">
             <div className="bg-white border border-[#E5E5E5] rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col gap-6">
-              <div className="w-14 h-14 rounded-full bg-[#F8F8F8] border border-[#E5E5E5] flex items-center justify-center mx-auto">
-                <ShoppingBag className="w-7 h-7 text-[#E00000]" />
+              <div className="w-14 h-14 rounded-full bg-red-50 border border-red-200 flex items-center justify-center mx-auto">
+                <PackageCheck weight="duotone" className="w-7 h-7 text-[#E00000]" />
               </div>
               <div>
                 <h1 className="text-2xl font-black uppercase tracking-tight text-[#111111] mb-2 select-none">
@@ -242,24 +243,52 @@ const OrderStatus = () => {
                 </p>
               </div>
               <div className="flex flex-col gap-4">
-                <div className="relative">
-                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none" />
+                <div className="relative group">
+                  <Hash weight="bold" className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none" />
                   <input
                     type="text"
                     placeholder="Enter Order ID (e.g. a94106a1-...)"
                     value={orderId}
                     onChange={(e) => setOrderId(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && fetchOrderDetails(orderId)}
-                    className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-10 pr-4 py-3.5 focus:bg-white focus:border-[#E00000] outline-none transition text-sm font-mono text-center placeholder-[#999999] text-[#111111]"
+                    className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl pl-10 pr-20 py-3.5 focus:bg-white focus:border-[#E00000] outline-none transition text-sm font-mono placeholder-[#999999] text-[#111111]"
                     style={{ height: "48px" }}
                   />
+                  {orderId ? (
+                    <button
+                      type="button"
+                      onClick={() => setOrderId("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider bg-white border border-[#E5E5E5] text-[#666666] hover:text-[#111111] transition"
+                    >
+                      Clear
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const clip = await navigator.clipboard?.readText?.();
+                          if (clip && clip.trim()) {
+                            setOrderId(clip.trim().replace(/^#/, ""));
+                          } else {
+                            toast.error("Clipboard is empty. Paste your Order ID manually.");
+                          }
+                        } catch {
+                          toast.error("Clipboard access blocked. Paste your Order ID manually.");
+                        }
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider bg-white border border-[#E5E5E5] text-[#444444] hover:border-[#111111] transition"
+                    >
+                      Paste
+                    </button>
+                  )}
                 </div>
                 <button
                   onClick={() => fetchOrderDetails(orderId)}
                   disabled={loading}
-                  className="w-full bg-[#E00000] hover:bg-[#F00000] disabled:opacity-50 text-white py-3.5 rounded-xl font-bold transition flex items-center justify-center gap-2 text-xs uppercase tracking-wider min-h-[48px]"
+                  className="w-full bg-[#E00000] hover:bg-[#C80500] disabled:opacity-50 text-white py-3.5 rounded-xl font-bold transition flex items-center justify-center gap-2 text-xs uppercase tracking-wider min-h-[48px] shadow-sm active:scale-[0.99]"
                 >
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Search className="w-4 h-4" /> Track Order Status</>}
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Search weight="bold" className="w-4 h-4" /> Track Order Status</>}
                 </button>
               </div>
               <button
@@ -267,7 +296,7 @@ const OrderStatus = () => {
                 className="flex items-center gap-1.5 text-xs text-[#555555] hover:text-[#111111] transition uppercase tracking-wider font-bold justify-center"
                 aria-label="Back to Dashboard"
               >
-                <ArrowLeft className="w-3.5 h-3.5 text-[#E00000]" /> Back to Dashboard
+                <ArrowLeft weight="bold" className="w-3.5 h-3.5 text-[#E00000]" /> Back to Dashboard
               </button>
             </div>
           </div>

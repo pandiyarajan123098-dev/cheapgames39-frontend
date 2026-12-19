@@ -4,7 +4,7 @@ import {
   ArrowRight,
   CaretLeft as ChevronLeft,
   CaretRight as ChevronRight,
-  Percent as BadgePercent,
+  Gift,
   SlidersHorizontal,
   Package as PackageOpen,
   Warning as AlertCircle,
@@ -270,7 +270,7 @@ const Offers = () => {
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               <div className="max-w-2xl flex flex-col gap-3">
                 <span className="inline-flex items-center gap-1.5 w-fit bg-[#F5F5F5] border border-[#E5E5E5] text-[#111111] text-xs font-semibold px-3 py-1 rounded-full select-none">
-                  <BadgePercent className="w-3.5 h-3.5 text-[#E00000]" />
+                  <Gift className="w-3.5 h-3.5 text-[#E00000]" />
                   <span>Verified Steam Price Savings</span>
                 </span>
 

@@ -13,7 +13,6 @@ import { PlatformIcon } from "../components/PlatformIcon";
 import { StoreLoader } from "../components/StoreLoader";
 import { cachedGet, invalidateApiCache, API_URL as API } from "../utils/apiCache";
 import { buildHomeSections, isBannerGame } from "../utils/storefrontSections";
-import { SAMPLE_REVIEWS, summarizeReviews } from "../data/sampleReviews";
 
 const SectionHeader = ({ eyebrow, title, accent, action, onAction }) => (
   <div className="flex items-end justify-between mb-6 pb-2 border-b border-[#E5E5E5] select-none relative">
@@ -77,9 +76,13 @@ const Home = () => {
     return () => mediaQuery.removeEventListener("change", listener);
   }, []);
 
-  // Reviews state (uses 20 sample preview reviews until 20+ live DB reviews exist)
-  const [reviews, setReviews] = useState(SAMPLE_REVIEWS);
-  const [reviewSummary, setReviewSummary] = useState(() => summarizeReviews(SAMPLE_REVIEWS));
+  // Reviews state (live DB reviews from /api/reviews/summary)
+  const [reviews, setReviews] = useState([]);
+  const [reviewSummary, setReviewSummary] = useState({
+    averageRating: 0,
+    totalReviews: 0,
+    distribution: [0, 0, 0, 0, 0],
+  });
 
   // Fetch games using shared deduplicated cache
   useEffect(() => {
@@ -161,7 +164,7 @@ const Home = () => {
         if (!active || !data) return;
         const recent = Array.isArray(data.recentReviews) ? data.recentReviews : [];
         const total = Number(data.totalReviews) || recent.length;
-        if (total >= 20 && recent.length > 0) {
+        if (recent.length > 0 || total > 0) {
           setReviews(recent);
           setReviewSummary({
             averageRating: Number(data.averageRating) || 0,
@@ -636,6 +639,16 @@ const Home = () => {
       : Number((reviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / Math.max(1, reviews.length)).toFixed(1));
     const roundedStars = Math.round(avgScore);
 
+    const seenKeys = new Set();
+    const uniqueReviews = reviews.filter((rev) => {
+      const author = (rev.profiles?.full_name || rev.profiles?.username || "").trim().toLowerCase();
+      const comment = (rev.comment || "").trim().toLowerCase();
+      const key = `${author}::${comment}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    });
+
     const buildRowLoop = (items) => {
       if (!items || items.length === 0) return [];
       const base = [...items];
@@ -645,10 +658,10 @@ const Home = () => {
       return [...base, ...base];
     };
 
-    const row1Source = reviews.filter((_, i) => i % 2 === 0);
-    const row2Source = reviews.filter((_, i) => i % 2 === 1);
-    const row1Loop = buildRowLoop(row1Source.length > 0 ? row1Source : reviews);
-    const row2Loop = buildRowLoop(row2Source.length > 0 ? row2Source : [...reviews].reverse());
+    const row1Source = uniqueReviews.filter((_, i) => i % 2 === 0);
+    const row2Source = uniqueReviews.filter((_, i) => i % 2 === 1);
+    const row1Loop = buildRowLoop(row1Source.length > 0 ? row1Source : uniqueReviews);
+    const row2Loop = buildRowLoop(row2Source.length > 0 ? row2Source : [...uniqueReviews].reverse());
 
     const renderReviewCard = (rev, key) => (
       <div

@@ -2,9 +2,6 @@ import React from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
-  ShieldCheck,
-  CreditCard,
-  Headset,
   Warning as AlertCircle,
 } from "@phosphor-icons/react";
 import logo from "../logo.png";
@@ -78,11 +75,10 @@ export default function AuthLayout({ children }) {
           {/* Back to Store */}
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#555555] hover:text-[#111111] hover:bg-[#F5F5F5] border border-transparent hover:border-[#E5E5E5] px-3 py-2 rounded-xl transition min-h-[38px]"
+            className="inline-flex items-center justify-center text-[#555555] hover:text-[#111111] hover:bg-[#F5F5F5] border border-transparent hover:border-[#E5E5E5] w-9 h-9 rounded-xl transition"
             aria-label="Return to storefront"
           >
-            <ArrowLeft weight="bold" className="w-3.5 h-3.5" />
-            <span>Back to Store</span>
+            <ArrowLeft weight="bold" className="w-4 h-4" />
           </Link>
         </div>
       </header>
@@ -92,23 +88,6 @@ export default function AuthLayout({ children }) {
         {/* Page content (the auth card) */}
         <div className="w-full flex flex-col items-center">
           {children}
-        </div>
-
-        {/* ── TRUST MICRO-ROW ─────────────────────────────── */}
-        <div className="w-full max-w-[440px] grid grid-cols-3 gap-2 sm:gap-2.5 mt-5 select-none">
-          {[
-            { icon: ShieldCheck, label: "Secure Checkout" },
-            { icon: CreditCard, label: "UPI Payment" },
-            { icon: Headset, label: "24/7 Support" },
-          ].map(({ icon: Icon, label }) => (
-            <div
-              key={label}
-              className="bg-white border border-[#E5E5E5] rounded-xl py-2.5 px-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center text-[11px] font-semibold text-[#555555]"
-            >
-              <Icon weight="regular" className="w-4 h-4 text-[#E00000] shrink-0" />
-              <span className="leading-tight">{label}</span>
-            </div>
-          ))}
         </div>
       </main>
 

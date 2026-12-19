@@ -828,6 +828,10 @@ const Checkout = () => {
                 {/* Card Header */}
                 <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#EEEEEE]">
                   <div>
+                    <div className="inline-flex items-center gap-1.5 bg-red-50 text-[#E00000] border border-red-200 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider mb-1.5 select-none">
+                      <Lock className="w-3 h-3" />
+                      <span>Instant UPI Checkout</span>
+                    </div>
                     <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight flex items-center gap-2 text-[#111111] select-none">
                       <CreditCard className="w-5 h-5 text-[#E00000] shrink-0" />
                       <span>UPI Payment</span>
@@ -836,11 +840,11 @@ const Checkout = () => {
                       Order #{orderId?.substring(0, 8).toUpperCase()}
                     </p>
                   </div>
-                  <div className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-xl px-3.5 py-2 text-right select-none shrink-0">
+                  <div className="bg-[#FAFAFA] border border-[#E5E5E5] rounded-xl px-4 py-2.5 text-right select-none shrink-0">
                     <span className="text-[10px] uppercase font-bold tracking-wider text-[#666666] block">
                       Total to Pay
                     </span>
-                    <span className="text-lg sm:text-xl font-black text-[#111111] tabular-nums">
+                    <span className="text-xl sm:text-2xl font-black text-[#E00000] tabular-nums">
                       ₹{payableAmount.toLocaleString()}
                     </span>
                   </div>
@@ -870,13 +874,19 @@ const Checkout = () => {
 
                   <div className="bg-[#FAFAFA] border border-[#E5E5E5] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-5">
                     {/* QR Box */}
-                    <div className="bg-white border border-[#E5E5E5] rounded-2xl p-3 w-40 h-40 sm:w-44 sm:h-44 shrink-0 flex items-center justify-center shadow-xs select-none">
-                      <img
-                        loading="lazy"
-                        src={storeSettings.upi_qr_url || "/upi-qr.png"}
-                        alt="UPI QR Code"
-                        className="w-full h-full object-contain"
-                      />
+                    <div className="flex flex-col items-center gap-2 shrink-0 select-none">
+                      <div className="bg-white border-2 border-[#E5E5E5] rounded-2xl p-3 w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center shadow-xs">
+                        <img
+                          loading="eager"
+                          decoding="async"
+                          src={storeSettings.upi_qr_url || "/upi-qr.png"}
+                          alt="UPI QR Code"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#777777]">
+                        Scan with any UPI app
+                      </span>
                     </div>
 
                     {/* UPI Details & Direct Pay */}
@@ -884,7 +894,7 @@ const Checkout = () => {
                       <div className="bg-white border border-[#E5E5E5] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 select-none">
                         <div className="min-w-0">
                           <span className="text-[10px] text-[#777777] block uppercase font-bold tracking-wider">
-                            UPI ID
+                            Merchant UPI ID
                           </span>
                           <span className="font-mono text-xs sm:text-sm truncate text-[#111111] font-bold block mt-0.5 select-all">
                             {storeSettings.upi_id}
@@ -912,14 +922,14 @@ const Checkout = () => {
 
                       <a
                         href={`upi://pay?pa=${encodeURIComponent(storeSettings.upi_id)}&pn=${encodeURIComponent(storeSettings.store_name || "CG39 Game Store")}&am=${payableAmount}&cu=INR&tn=${encodeURIComponent(`Order ${orderId?.substring(0, 8).toUpperCase() || ""}`)}`}
-                        className="md:hidden w-full bg-white hover:bg-[#FFF5F5] border border-[#E00000] text-[#E00000] rounded-xl py-3 px-4 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-xs active:scale-[0.98]"
+                        className="md:hidden w-full bg-[#E00000] hover:bg-[#C80500] text-white rounded-xl py-3.5 px-4 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-sm active:scale-[0.98]"
                       >
-                        <CreditCard className="w-4 h-4 text-[#E00000] shrink-0" />
-                        <span className="text-[#E00000]">Open UPI App · Pay ₹{payableAmount.toLocaleString()}</span>
+                        <CreditCard className="w-4 h-4 text-white shrink-0" />
+                        <span>Open UPI App · Pay ₹{payableAmount.toLocaleString()}</span>
                       </a>
 
                       <p className="text-xs text-[#555555] leading-relaxed select-none text-center sm:text-left">
-                        Pay exact <strong className="text-[#111111]">₹{payableAmount.toLocaleString()}</strong>, then copy the 12-digit UTR number from your receipt.
+                        Pay exact <strong className="text-[#111111]">₹{payableAmount.toLocaleString()}</strong>, then paste the 12-digit UTR number from your payment receipt below.
                       </p>
                     </div>
                   </div>
@@ -952,25 +962,70 @@ const Checkout = () => {
                   )}
 
                   <div>
-                    <input
-                      type="text"
-                      autoComplete="off"
-                      maxLength={35}
-                      placeholder="e.g. 412345678901 (12-digit UTR)"
-                      value={transactionId}
-                      onChange={(e) => {
-                        setTransactionId(e.target.value);
-                        if (utrError) setUtrError("");
-                      }}
-                      className="w-full bg-[#F7F7F7] border border-[#E5E5E5] rounded-xl px-4 py-3.5 text-center text-sm font-mono tracking-wider uppercase focus:bg-white focus:border-[#E00000] outline-none text-[#111111] transition placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder-[#999999]"
-                      style={{ height: "50px" }}
-                      aria-label="Transaction or UTR number"
-                    />
-                    {utrError && (
+                    <div className="relative">
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        maxLength={35}
+                        placeholder="e.g. 412345678901 (12-digit UTR)"
+                        value={transactionId}
+                        onChange={(e) => {
+                          setTransactionId(e.target.value);
+                          if (utrError) setUtrError("");
+                        }}
+                        className={`w-full rounded-xl pl-4 pr-20 py-3.5 text-sm font-mono tracking-wider uppercase outline-none text-[#111111] transition placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder-[#999999] border ${
+                          utrError
+                            ? "bg-red-50/40 border-red-400 focus:border-red-500"
+                            : /^[a-zA-Z0-9]{8,35}$/.test(transactionId.trim())
+                              ? "bg-emerald-50/30 border-emerald-500 focus:border-emerald-600"
+                              : "bg-[#F7F7F7] border-[#E5E5E5] focus:bg-white focus:border-[#E00000]"
+                        }`}
+                        style={{ height: "50px" }}
+                        aria-label="Transaction or UTR number"
+                      />
+                      {transactionId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTransactionId("");
+                            if (utrError) setUtrError("");
+                          }}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider bg-white border border-[#E5E5E5] text-[#666666] hover:text-[#111111] transition"
+                        >
+                          Clear
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const clip = await navigator.clipboard?.readText?.();
+                              if (clip && clip.trim()) {
+                                setTransactionId(clip.trim().replace(/\s+/g, "").slice(0, 35));
+                                if (utrError) setUtrError("");
+                              } else {
+                                toast.error("Clipboard is empty. Paste your UTR manually.");
+                              }
+                            } catch {
+                              toast.error("Clipboard access blocked. Paste your UTR manually.");
+                            }
+                          }}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider bg-white border border-[#E5E5E5] text-[#444444] hover:border-[#111111] transition"
+                        >
+                          Paste
+                        </button>
+                      )}
+                    </div>
+                    {utrError ? (
                       <p className="text-xs text-red-600 font-semibold mt-2 select-none text-center">
                         {utrError}
                       </p>
-                    )}
+                    ) : /^[a-zA-Z0-9]{8,35}$/.test(transactionId.trim()) ? (
+                      <p className="text-[11px] text-emerald-700 font-semibold mt-2 select-none flex items-center justify-center gap-1">
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>Valid reference format — ready to submit</span>
+                      </p>
+                    ) : null}
                   </div>
 
                   <button
@@ -992,6 +1047,11 @@ const Checkout = () => {
                       </>
                     )}
                   </button>
+
+                  <p className="text-[11px] text-[#777777] text-center select-none flex items-center justify-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[#E00000] shrink-0" />
+                    <span>Verified in 5–15 mins · Access delivered to My Orders</span>
+                  </p>
 
                   <div className="flex items-center justify-between gap-4 pt-2 pr-14 sm:pr-0 border-t border-[#EEEEEE] select-none">
                     <button

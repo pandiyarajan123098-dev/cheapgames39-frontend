@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import axios from "axios";
+import ReCAPTCHA from "react-google-recaptcha";
 import {
   Eye,
   EyeSlash as EyeOff,
@@ -10,16 +12,23 @@ import {
 } from "@phosphor-icons/react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { API_URL as API } from "../utils/apiCache";
 import { toast } from "sonner";
 import AuthLayout, { AuthCard, AUTH_INPUT_CLASS } from "../components/AuthLayout";
+
+const recaptchaSiteKey =
+  process.env.REACT_APP_RECAPTCHA_SITE_KEY ||
+  "6LeIxAcTAAAAAJcZVRqyCQupg8m73n3VB13sg8g3";
 
 const Signup = () => {
   const { signup, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const recaptchaRef = useRef(null);
 
   const [formData, setFormData] = useState({ full_name: "", email: "", password: "" });
   const [loading, setLoading]   = useState(false);
   const [showPassword, setShowPass] = useState(false);
+  const [captchaToken, setCaptcha] = useState(null);
   const [error, setError]       = useState("");
 
   useEffect(() => {
@@ -49,16 +58,28 @@ const Signup = () => {
       return;
     }
 
-    // reCAPTCHA verification temporarily disabled
+    if (!captchaToken) {
+      setError("Please complete the verification check.");
+      toast.error("Please complete the verification check.");
+      return;
+    }
+
     setLoading(true);
     try {
+      const verifyRes = await axios.post(`${API}/verify-captcha`, { token: captchaToken });
+      if (!verifyRes.data?.success) {
+        throw new Error("Captcha verification failed. Please try again.");
+      }
+
       await signup(cleanEmail, formData.password, cleanName);
       toast.success("Account created successfully!");
       navigate("/");
     } catch (err) {
       const errMsg = err.response?.data?.error || err.message || "Signup failed";
-      setError("Unable to create account. Please check your details and try again.");
+      setError(err.message?.includes("Captcha") ? errMsg : "Unable to create account. Please check your details and try again.");
       toast.error(errMsg);
+      setCaptcha(null);
+      recaptchaRef.current?.reset();
       setLoading(false);
     }
   };
@@ -97,10 +118,10 @@ const Signup = () => {
             >
               Full Name
             </label>
-            <div className="relative">
+            <div className="relative group">
               <User
-                weight="regular"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
+                weight="duotone"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none"
               />
               <input
                 id="signup-name"
@@ -124,10 +145,10 @@ const Signup = () => {
             >
               Email Address
             </label>
-            <div className="relative">
+            <div className="relative group">
               <EnvelopeSimple
-                weight="regular"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
+                weight="duotone"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none"
               />
               <input
                 id="signup-email"
@@ -151,10 +172,10 @@ const Signup = () => {
             >
               Password
             </label>
-            <div className="relative">
+            <div className="relative group">
               <LockSimple
-                weight="regular"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#777777] pointer-events-none"
+                weight="duotone"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#555555] group-focus-within:text-[#E00000] transition-colors pointer-events-none"
               />
               <input
                 id="signup-password"
@@ -175,8 +196,8 @@ const Signup = () => {
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 text-[#777777] hover:text-[#111111] rounded-lg transition flex items-center justify-center"
               >
                 {showPassword
-                  ? <EyeOff weight="regular" className="w-4 h-4" />
-                  : <Eye weight="regular" className="w-4 h-4" />}
+                  ? <EyeOff weight="duotone" className="w-4 h-4" />
+                  : <Eye weight="duotone" className="w-4 h-4" />}
               </button>
             </div>
 
@@ -202,7 +223,18 @@ const Signup = () => {
             )}
           </div>
 
-          {/* reCAPTCHA temporarily disabled */}
+          {/* reCAPTCHA */}
+          <div className="flex justify-center pt-1">
+            <ReCAPTCHA
+              ref={recaptchaRef}
+              sitekey={recaptchaSiteKey}
+              onChange={(token) => {
+                setCaptcha(token);
+                if (error) setError("");
+              }}
+              onExpired={() => setCaptcha(null)}
+            />
+          </div>
 
           {/* Create Account button */}
           <button

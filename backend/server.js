@@ -223,7 +223,7 @@ app.use(
         /^http:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin)
       );
       const isVercelOrigin =
-        origin.startsWith("https://") && origin.endsWith(".vercel.app");
+        /^https:\/\/cheapgames39(-[a-z0-9-]+)?\.vercel\.app$/i.test(origin);
       if (isLocal || isVercelOrigin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
@@ -3766,6 +3766,9 @@ app.post("/api/admin/activity-logs", verifyUser, verifyAdmin, async (req, res) =
 
 // P13: Global error handler — never expose stack traces or internal details in production
 app.use((err, req, res, next) => {
+  if (err && err.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
   if (isProd) {
     console.error("Unhandled error:", err.message);
     return res.status(500).json({ error: "Internal server error" });

@@ -18,7 +18,7 @@ import {
   ArrowRight,
   Shield,
   SquaresFour as LayoutDashboard,
-  Percent as BadgePercent,
+  Gift,
   Sword as Swords,
   Compass,
   Car,
@@ -280,7 +280,7 @@ export const Header = () => {
   };
 
   const DEALS_ITEMS = [
-    { label: "Today's Deals", path: "/offers", icon: BadgePercent },
+    { label: "Today's Deals", path: "/offers", icon: Gift },
     { label: "Under ₹49", path: "/games?maxPrice=49", icon: Flame },
     { label: "Under ₹99", path: "/games?maxPrice=99", icon: Sparkle },
     { label: "Under ₹199", path: "/games?maxPrice=199", icon: Tags },
@@ -479,7 +479,7 @@ export const Header = () => {
 
   const renderDealsSubmenu = () => (
     <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden">
-      {renderMenuItem({ label: "Today's Deals", path: "/offers", icon: BadgePercent })}
+      {renderMenuItem({ label: "Today's Deals", path: "/offers", icon: Gift })}
     </div>
   );
 
@@ -519,13 +519,13 @@ export const Header = () => {
   return (
     <>
       <header ref={headerRef} className="sticky top-0 z-50 bg-white border-b border-[#E5E5E5] h-16 md:h-[70px] shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-full flex items-center justify-between gap-2.5 sm:gap-4">
           
           {/* Logo */}
-          <Link to="/" className="flex items-center gap-2.5 shrink-0" aria-label="CG39 Home">
+          <Link to="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0" aria-label="CG39 Home">
             <img loading="lazy" decoding="async" src={logo} alt="CG39 Logo" className="w-8 h-8 md:w-9 md:h-9 object-contain" />
             <div className="flex flex-col leading-none">
-              <span className="text-lg md:text-xl font-bold tracking-tight text-[#111111] uppercase">
+              <span className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-[#111111] uppercase">
                 CG<span className="text-[#E00000]">39</span>
               </span>
             </div>
@@ -661,10 +661,10 @@ export const Header = () => {
 
           </nav>
 
-          {/* Search bar desktop */}
-          <div ref={searchRef} className="hidden md:block flex-1 max-w-lg relative">
+          {/* Common search bar (mobile + desktop) */}
+          <div ref={searchRef} className="flex-1 min-w-0 max-w-lg relative">
             <form onSubmit={handleSearchSubmit} className="relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#999999] pointer-events-none" />
+              <Search className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#999999] pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -689,7 +689,7 @@ export const Header = () => {
                     setSelectedIndex(-1);
                     searchInputRef.current?.focus();
                   }}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-600 transition"
+                  className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-600 transition"
                 >
                   <X className="w-4 h-4" />
                 </button>
