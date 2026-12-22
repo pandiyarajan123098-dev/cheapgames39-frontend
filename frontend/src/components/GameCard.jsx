@@ -229,7 +229,7 @@ export const GameCard = ({ game, onWishlistRemove, priority = false }) => {
           {hasDiscount ? (
             <span className="cg39-price-savings">Save ₹{savings.toLocaleString()}</span>
           ) : (
-            <span className="cg39-price-savings text-transparent select-none">No Savings</span>
+            <span className="cg39-price-savings invisible select-none" aria-hidden="true">&nbsp;</span>
           )}
         </div>
 

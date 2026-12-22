@@ -514,9 +514,24 @@ const Home = () => {
     );
   };
 
-  // Combo Games
+  // Combo Games — separated by platform (e.g., Steam Combo, Ubisoft Combo)
   const renderComboGames = () => {
-    if (comboGames.length === 0) return null;
+    if (allComboGames.length === 0) return null;
+
+    const groupsMap = new Map();
+    allComboGames.forEach((game) => {
+      const platName = game?.platforms?.name || game?.platform || "Steam";
+      const platSlug = game?.platforms?.slug || platName.toLowerCase().replace(/\s+/g, "-");
+      if (!groupsMap.has(platSlug)) {
+        groupsMap.set(platSlug, { name: platName, slug: platSlug, games: [] });
+      }
+      const group = groupsMap.get(platSlug);
+      if (group.games.length < 5) {
+        group.games.push(game);
+      }
+    });
+    const comboGroups = Array.from(groupsMap.values());
+
     return (
       <section className="py-8 px-4 sm:px-6 bg-[#F8F8F8] border-b border-[#E5E5E5]">
         <div className="max-w-7xl mx-auto">
@@ -527,9 +542,31 @@ const Home = () => {
             action="View All"
             onAction={() => navigate("/games?is_bundle=true")}
           />
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            {comboGames.map(game => (
-              <GameCard key={game.id} game={game} />
+          <div className="flex flex-col gap-8">
+            {comboGroups.map((group) => (
+              <div key={group.slug}>
+                <div className="flex items-center justify-between mb-3.5">
+                  <div className="flex items-center gap-2">
+                    <PlatformIcon platform={group.slug} className="w-4 h-4 text-[#E10600]" />
+                    <h3 className="text-sm font-extrabold uppercase tracking-wider text-[#111111]">
+                      {group.name} <span className="text-[#E10600]">Combo</span>
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/games?is_bundle=true&platform=${encodeURIComponent(group.slug)}`)}
+                    className="flex items-center gap-1 text-[11px] font-bold text-[#555555] hover:text-[#E10600] uppercase tracking-wider transition"
+                  >
+                    <span>View {group.name}</span>
+                    <ArrowRight className="w-3 h-3 text-[#E10600]" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+                  {group.games.map((game) => (
+                    <GameCard key={game.id} game={game} />
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </div>
@@ -865,14 +902,14 @@ const Home = () => {
       {/* 04. DELIVERED & VERIFIED PROOFS */}
       {renderProofSlider()}
 
+      {/* 05. BEST SELLING GAMES */}
+      {renderBestSellingGames()}
+
       {/* 04B. LATEST GAMES */}
       {renderLatestGames()}
 
       {/* 04C. COMBO GAMES */}
       {renderComboGames()}
- 
-      {/* 05. BEST SELLING GAMES */}
-      {renderBestSellingGames()}
  
       {/* 07. TODAY'S DEALS */}
       {renderBestSellingDeals()}
